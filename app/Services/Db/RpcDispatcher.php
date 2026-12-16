@@ -265,6 +265,11 @@ class RpcDispatcher
                 ),
                 'get_expiry_monitor_summary' => app(\App\Services\Inventory\ExpiryMonitorService::class)->summary($uid, $args['_shop_id'] ?? $args['shop_id']),
 
+                'get_monthly_profit_trend' => app(\App\Services\Reports\MonthlyProfitTrendService::class)->run(
+                    $args['_shop_id'] ?? $args['shop_id'],
+                    $args['_start_date'] ?? $args['start_date'],
+                ),
+
                 'list_shop_products' => app(\App\Services\Catalog\ShopProductListService::class)->list(
                     $uid,
                     $args['_shop_id'] ?? $args['shop_id'],

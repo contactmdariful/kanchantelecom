@@ -135,7 +135,24 @@ round-trips with balance/state verification:
   that's correct Phase 3 business logic, not a bug)
 - `cancel_sale` — real migrated sale flipped `confirmed` → `cancelled` ✅
 
-### RPC backlog (32 of 92 distinct frontend RPC names — NOT yet ported)
+### RPC backlog (31 of 92 distinct frontend RPC names — NOT yet ported)
+
+Session update (2026-12-16, later still): ported and live-tested
+`get_monthly_profit_trend` (61 of 92 now wired). New service:
+`app/Services/Reports/MonthlyProfitTrendService.php`. Builds a
+calendar-month series from `_start_date` through the current
+Asia/Dhaka month (reusing the existing `BdDate::today()` helper from
+an earlier phase, the Laravel equivalent of the original's
+`bd_today()`), with per-month revenue (confirmed sales), COGS (sale
+line cost net of any `cogs_reversal` from completed, non-deleted
+returns), and expenses. Note: this RPC's own Postgres source has no
+authorization check in its body at all - ported with none either.
+Verified against real sales/expense data for Aug-Dec 2026: August
+revenue (৳159,350) and September expenses (৳60,057) both matched a
+direct independent SQL sum exactly; months with real sales
+(Aug-Oct) correctly showed nonzero revenue/COGS, and months with only
+expense activity (Nov-Dec) correctly showed zero revenue/COGS but
+real expense totals.
 
 Session update (2026-12-16, later still): ported and live-tested
 `list_shop_products` (60 of 92 now wired). New service:
@@ -334,7 +351,6 @@ create_first_shop, create_quick_purchase, edit_cash_transaction,
 export_stock_movements, get_account_period_summary,
 get_cash_account_reconciliation,
 get_erp_cash_overview, get_erp_financial_summary, get_executive_dashboard,
-get_monthly_profit_trend,
 hard_delete_account, hard_delete_purchase,
 hard_delete_stock_item,
 pur_cancel_return, pur_post_product_return,
