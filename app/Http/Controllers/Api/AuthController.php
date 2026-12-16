@@ -138,4 +138,27 @@ class AuthController extends Controller
 
         return response()->json(['shop' => $shop]);
     }
+
+    /**
+     * Laravel equivalent of `supabase.auth.updateUser({ password })`:
+     * the frontend's own change-password flow (ForcePasswordChange.tsx,
+     * useProfile.ts) only ever sends a new password for the *currently
+     * authenticated* session - no current-password re-entry - matching
+     * GoTrue's updateUser() semantics (a valid session is itself the
+     * authorization). This does NOT clear must_change_password; the
+     * frontend calls the separate `mark_password_changed` RPC for that
+     * immediately after, exactly as it does against Supabase today.
+     */
+    public function changePassword(Request $request)
+    {
+        $data = $request->validate([
+            'password' => ['required', 'string', 'min:8'],
+        ]);
+
+        $request->user()->forceFill([
+            'password' => Hash::make($data['password']),
+        ])->save();
+
+        return response()->json(['user' => $request->user()]);
+    }
 }

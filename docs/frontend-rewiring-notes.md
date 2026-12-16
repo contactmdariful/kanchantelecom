@@ -193,6 +193,80 @@ mutating (`archive_*`/`restore_*`, `hard_delete_*`, `edit_cash_transaction`,
 with balance-recompute semantics" treatment as the 30 already-ported
 RPCs — these should **not** be treated as quick wins.
 
+## Major scope discovery (2026-12-16): Supabase Edge Functions
+
+While designing the actual `client.ts` shim (previously deferred - see
+below), found that the frontend calls `supabase.functions.invoke(name,
+...)` from **17 files**, hitting **9 distinct Edge Functions**:
+`sign-in-with-identifier`, `activate-shop-admin`, `create-shop-staff`,
+`create-shop-with-admin`, `create-user`, `fresh-stock-reset`,
+`manage-organization-user`, `manage-shop-staff`, `send-sms`,
+`update-shop-settings`. (`sms-reminder-cron` is also an edge function but
+is invoked by Supabase's own pg_cron, not the frontend - see "Scheduled
+jobs" note below.)
+
+**This was not previously inventoried anywhere in this project's Phase 6
+planning** - all prior work covered `.from()/.rpc()/.auth.*/.channel()`
+only. Edge Functions are a *third* Supabase surface the frontend depends
+on, separate from both the Postgres RPCs and PostgREST table access, and
+they contain real server-side business logic (user/shop provisioning,
+portal-aware login, SMS sending) that has to be ported too, not just
+proxied.
+
+The full function list on the Supabase project (18 total, `list_edge_functions`),
+including a few not called directly from this frontend (likely called by
+other functions, or truly unused): `manage-organization-user`,
+`create-user`, `manage-shop-staff`, `send-shop-invitation`,
+`fresh-stock-reset`, `update-shop-settings`, `manage-shop-lifecycle`,
+`manage-shop-admin-lifecycle`, `sign-in-with-identifier`,
+`sms-reminder-cron`, `verify-current-password`, `create-organization-user`,
+`create-shop-staff`, `activate-shop-admin`, `create-shop-with-admin`,
+`cancel-shop-invitation`, `send-sms`, `reset-shop-admin-password`.
+
+**Ported so far:** `sign-in-with-identifier` - this is the *real* login
+flow (PortalLoginForm.tsx calls this, not a plain `auth.signInWithPassword`):
+validates email-or-BD-mobile + password, enforces portal (admin vs shop)
+match against the account's role class, checks account status
+(suspended/disabled/pending), checks whether every one of a shop-only
+user's shops is suspended, checks invitation expiry for accounts still on
+a temp password, and records the login. Ported as
+`app/Services/Auth/PortalLoginService.php`, dispatched via the new
+generic `app/Http/Controllers/Api/EdgeFunctionController.php` at
+`POST /api/functions/{name}` (same dispatch-by-name pattern as
+`RpcDispatcher`, deliberately public/no-auth-required at the route level
+since login itself has to go through it, matching the originals'
+`verify_jwt: false` config - each function is responsible for checking
+the caller's own identity/role itself, same as the Deno originals did).
+Verified against real auth tables (profiles/users/global_roles/
+user_shop_roles/shops/welcome_emails) with a throwaway test account:
+correct creds+matching portal (200 + token), correct creds+wrong portal
+(403 + `portalMismatch`), wrong password (401, generic message - doesn't
+leak account existence), invalid portal value (400), and BD-mobile-number
+login resolving to the right email (200). Test account cleaned up after.
+
+Also added while building this: `Authz::ORG_ROLES` (which `global_roles`
+values count as an Organization-portal identity, mirrors the edge
+function's own `ORG_ROLES` set and `src/lib/permissions.ts`), and
+`AuthController::changePassword` (`POST /api/auth/change-password`) -
+the port of `supabase.auth.updateUser({ password })`, which the frontend
+calls directly as a GoTrue method, not as an edge function.
+
+**Still not ported** (the other 8 frontend-called functions, all
+mutating/admin-action functions - shop/user provisioning, SMS, shop
+settings): calling any of these via `/api/functions/{name}` right now
+returns a clean 501, same NOT_IMPLEMENTED pattern as the RPC backlog.
+`verify-current-password` and `reset-shop-admin-password` aren't called
+directly from the frontend by name in the current grep, but are
+plausibly invoked *by* `manage-shop-admin-lifecycle` or similar - check
+when porting that one rather than assuming they're dead code.
+
+**Scheduled jobs note:** `sms-reminder-cron` is not reachable from the
+frontend at all - it is invoked by Supabase's own pg_cron on a schedule,
+sending SMS reminders. Porting it is a "replicate a cron job on the new
+server" task (Laravel's own scheduler, `routes/console.php` /
+`app/Console/Kernel.php`), not a `client.ts`/`EdgeFunctionController`
+concern - don't try to wire it through the HTTP dispatch path above.
+
 ## What's explicitly NOT done yet (next session's work)
 
 1. **The frontend `client.ts` shim itself.** Everything above is the

@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\DbController;
+use App\Http\Controllers\Api\EdgeFunctionController;
 use App\Http\Controllers\Api\FinanceController;
 use App\Http\Controllers\Api\InventoryController;
 use App\Http\Controllers\Api\PersonalLedgerController;
@@ -14,10 +15,19 @@ use Illuminate\Support\Facades\Route;
 Route::post('/auth/register', [AuthController::class, 'register']);
 Route::post('/auth/login', [AuthController::class, 'login']);
 
+// Supabase Edge Functions equivalent (`supabase.functions.invoke(name, ...)`).
+// Deliberately public (matches the originals' `verify_jwt: false` config) -
+// each function checks the caller's own auth/role itself when it needs to,
+// the same way the Deno originals did with the request's bearer token.
+// `sign-in-with-identifier` in particular MUST be reachable with no token
+// at all, since it IS the login call.
+Route::post('/functions/{name}', [EdgeFunctionController::class, 'invoke']);
+
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/auth/logout', [AuthController::class, 'logout']);
     Route::get('/auth/me', [AuthController::class, 'me']);
     Route::post('/auth/active-shop', [AuthController::class, 'setActiveShop']);
+    Route::post('/auth/change-password', [AuthController::class, 'changePassword']);
 
     Route::post('/sales/pos', [SalesController::class, 'completePosSale']);
     Route::post('/sales/{sale}/cancel', [SalesController::class, 'cancelSale']);

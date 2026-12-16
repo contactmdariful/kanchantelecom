@@ -31,6 +31,21 @@ use Illuminate\Support\Facades\Cache;
  */
 class Authz
 {
+    /**
+     * Mirror of ORG_ROLES in the original `sign-in-with-identifier` edge
+     * function (and src/lib/permissions.ts) - global_roles values that
+     * mark an account as an Organization-portal identity rather than a
+     * shop-portal one. Kept in lockstep manually, same as the original.
+     */
+    public const ORG_ROLES = [
+        'super_admin',
+        'organization_manager',
+        'accounts_manager',
+        'inventory_manager',
+        'auditor',
+        'support',
+    ];
+
     public static function isSuperAdmin(?string $uid): bool
     {
         if (! $uid) {
