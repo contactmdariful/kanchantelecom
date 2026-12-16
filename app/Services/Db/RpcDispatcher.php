@@ -196,6 +196,31 @@ class RpcDispatcher
                 'get_purchase_edit_lock_info' => app(\App\Services\Purchasing\PurchaseEditLockInfoService::class)->run($uid, $args['_purchase_id'] ?? $args['purchase_id']),
                 'get_sale_items_for_return' => app(\App\Services\Sales\SaleItemsForReturnService::class)->run($args['_sale_id'] ?? $args['sale_id']),
 
+                'pur_list_returns' => app(\App\Services\Purchasing\PurchaseReturnQueryService::class)->listReturns(
+                    $uid,
+                    $args['_shop_id'] ?? $args['shop_id'],
+                    $args['_search'] ?? $args['search'] ?? null,
+                    $args['_supplier'] ?? $args['supplier'] ?? null,
+                    $args['_from'] ?? $args['from'] ?? null,
+                    $args['_to'] ?? $args['to'] ?? null,
+                    (int) ($args['_limit'] ?? $args['limit'] ?? 50),
+                    (int) ($args['_offset'] ?? $args['offset'] ?? 0),
+                ),
+                'pur_return_detail' => app(\App\Services\Purchasing\PurchaseReturnQueryService::class)->returnDetail($uid, $args['_return_id'] ?? $args['return_id']),
+                'pur_returnable_products' => app(\App\Services\Purchasing\PurchaseReturnQueryService::class)->returnableProducts(
+                    $uid,
+                    $args['_shop_id'] ?? $args['shop_id'],
+                    $args['_supplier_id'] ?? $args['supplier_id'],
+                    $args['_search'] ?? $args['search'] ?? null,
+                ),
+                'pur_purchase_summary' => app(\App\Services\Purchasing\PurchaseReturnQueryService::class)->purchaseSummary(
+                    $uid,
+                    $args['_shop_id'] ?? $args['shop_id'],
+                    $args['_from'] ?? $args['from'] ?? null,
+                    $args['_to'] ?? $args['to'] ?? null,
+                ),
+                'pur_supplier_purchases' => app(\App\Services\Purchasing\PurchaseReturnQueryService::class)->supplierPurchases($uid, $args['_shop_id'] ?? $args['shop_id']),
+
                 'get_erp_sales_report' => app(SalesSummaryReportService::class)->run($uid, $args),
                 'get_sale_items_with_cogs' => app(ProfitSummaryReportService::class)->saleItemsWithCogs(
                     $uid, $args['_date_from'] ?? $args['date_from'], $args['_date_to'] ?? $args['date_to'],

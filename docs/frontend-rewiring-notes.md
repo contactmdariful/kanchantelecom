@@ -135,7 +135,32 @@ round-trips with balance/state verification:
   that's correct Phase 3 business logic, not a bug)
 - `cancel_sale` — real migrated sale flipped `confirmed` → `cancelled` ✅
 
-### RPC backlog (44 of 92 distinct frontend RPC names — NOT yet ported)
+### RPC backlog (40 of 92 distinct frontend RPC names — NOT yet ported)
+
+Session update (2026-12-16, later still): ported and live-tested 5
+more read-only purchase-return/supplier RPCs - `pur_list_returns`,
+`pur_return_detail`, `pur_returnable_products`, `pur_purchase_summary`,
+`pur_supplier_purchases`. New service:
+`app/Services/Purchasing/PurchaseReturnQueryService.php`. Note the two
+different authorization-denial styles in the originals, both
+preserved exactly: `pur_list_returns`/`pur_return_detail`/
+`pur_returnable_products` silently `RETURN` an empty/null result for
+an unauthorized caller, while `pur_purchase_summary`/
+`pur_supplier_purchases` `RAISE EXCEPTION 'permission denied'` -
+verified both paths live with a non-shop-member test user (empty
+array from the first group, `{"data":null,"error":{"message":"permission
+denied"}}` from the second). Verified against real data: 24 real
+purchase returns for the Mobile Dokan Shop, with `pur_list_returns`'s
+pagination/total_count, search and date-range filters all correct;
+`pur_return_detail`'s nested items/replacements JSON matching a real
+posted return; `pur_returnable_products`' purchased/returned/in-stock
+quantity math against a real supplier; `pur_purchase_summary`'s
+order/return counts and net_purchase arithmetic (1,495,527 -
+28,545 = 1,466,982) against the shop's full real purchase history.
+The still-unported `pur_cancel_return`, `pur_post_product_return`,
+`pur_post_return` are real mutations (post/cancel a return, adjust
+inventory and supplier balances) and are deliberately left for a
+dedicated, carefully-verified pass rather than rushed through here.
 
 Session update (2026-12-16, later still): ported and live-tested 2
 more - `get_purchase_edit_lock_info`, `get_sale_items_for_return`. New
@@ -227,9 +252,8 @@ hard_delete_account, hard_delete_purchase,
 hard_delete_stock_item, inv_list_current_stock, inv_list_movements,
 inv_stock_valuation,
 list_shop_products,
-pur_cancel_return, pur_list_returns, pur_post_product_return,
-pur_post_return, pur_purchase_summary, pur_return_detail,
-pur_returnable_products, pur_supplier_purchases, repair_imei_integrity,
+pur_cancel_return, pur_post_product_return,
+pur_post_return, repair_imei_integrity,
 repair_variant_colors_for_product, resolve_drift_alert,
 scan_inventory_drift,
 search_imei_diagnostics, stock_reconciliation_report, unlock_daily_closing,
