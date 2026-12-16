@@ -156,4 +156,65 @@ class Authz
 
         return $shop;
     }
+
+    /**
+     * Port of assert_active_shop(): the current user's active shop, or an
+     * exception if there isn't one. Services that used to rely on Postgres
+     * current_shop_id() being set call this first.
+     */
+    public static function assertActiveShop(?string $uid): string
+    {
+        $shopId = self::currentShopId($uid);
+
+        if ($shopId === null) {
+            throw new \RuntimeException('No active shop context. Please select a shop first.');
+        }
+
+        return $shopId;
+    }
+
+    /**
+     * Port of can_complete_pos_sale(_user_id uuid): super admin, OR a
+     * shop_admin/manager/cashier/sales_staff whose 'pos' permission has not
+     * been explicitly revoked, OR anyone explicitly granted 'pos'.
+     */
+    public static function canCompletePosSale(?string $uid): bool
+    {
+        if (! $uid) {
+            return false;
+        }
+
+        if (self::isSuperAdmin($uid)) {
+            return true;
+        }
+
+        $shopId = self::currentShopId($uid);
+        if ($shopId === null) {
+            return false;
+        }
+
+        $hasRoleAccess = UserShopRole::where('user_id', $uid)
+            ->where('shop_id', $shopId)
+            ->where('status', 'active')
+            ->whereIn('role', ['shop_admin', 'manager', 'cashier', 'sales_staff'])
+            ->exists();
+
+        if ($hasRoleAccess) {
+            $explicitlyRevoked = UserPermission::where('user_id', $uid)
+                ->where('shop_id', $shopId)
+                ->where('permission_key', 'pos')
+                ->where('granted', false)
+                ->exists();
+
+            if (! $explicitlyRevoked) {
+                return true;
+            }
+        }
+
+        return UserPermission::where('user_id', $uid)
+            ->where('shop_id', $shopId)
+            ->where('permission_key', 'pos')
+            ->where('granted', true)
+            ->exists();
+    }
 }
