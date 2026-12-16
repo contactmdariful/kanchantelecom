@@ -141,6 +141,47 @@ class RpcDispatcher
                 'set_active_shop' => ['shop' => Authz::setActiveShop($uid, $args['_shop'] ?? $args['shop_id'] ?? $args['shop'])],
                 'has_role' => Authz::hasRole($uid, $args['_role'] ?? $args['role']),
 
+                'get_customer_balance' => app(\App\Services\Party\CustomerQueryService::class)->balance(
+                    $args['_customer_id'] ?? $args['customer_id'],
+                ),
+                'list_customers_with_balance' => app(\App\Services\Party\CustomerQueryService::class)->list(
+                    $uid,
+                    $args['_shop_id'] ?? $args['shop_id'],
+                    $args['_status'] ?? $args['status'] ?? 'active',
+                    $args['_group_id'] ?? $args['group_id'] ?? null,
+                    $args['_search'] ?? $args['search'] ?? null,
+                    (int) ($args['_limit'] ?? $args['limit'] ?? 25),
+                    (int) ($args['_offset'] ?? $args['offset'] ?? 0),
+                ),
+                'get_supplier_balance' => app(\App\Services\Party\SupplierQueryService::class)->balance(
+                    $args['_supplier_id'] ?? $args['supplier_id'],
+                ),
+                'list_suppliers_with_balance' => app(\App\Services\Party\SupplierQueryService::class)->list(
+                    $uid,
+                    $args['_shop_id'] ?? $args['shop_id'],
+                    $args['_status'] ?? $args['status'] ?? 'active',
+                    $args['_category_id'] ?? $args['category_id'] ?? null,
+                    $args['_search'] ?? $args['search'] ?? null,
+                    (int) ($args['_limit'] ?? $args['limit'] ?? 25),
+                    (int) ($args['_offset'] ?? $args['offset'] ?? 0),
+                    $args['_sort_by'] ?? $args['sort_by'] ?? 'created_at',
+                    $args['_sort_dir'] ?? $args['sort_dir'] ?? 'desc',
+                ),
+                'get_shop_settings' => app(\App\Services\Shop\ShopSettingsService::class)->get(
+                    $uid,
+                    $args['_shop_id'] ?? $args['shop_id'],
+                ),
+                'log_access_denial' => app(\App\Services\Audit\AccessLogService::class)->logAccessDenial(
+                    $uid,
+                    $args['_operation'] ?? $args['operation'],
+                    $args['_resource'] ?? $args['resource'] ?? null,
+                    $args['_resource_id'] ?? $args['resource_id'] ?? null,
+                    $args['_error_code'] ?? $args['error_code'] ?? null,
+                    $args['_reason'] ?? $args['reason'] ?? null,
+                    $args['_source'] ?? $args['source'] ?? 'client',
+                ),
+                'mark_password_changed' => app(\App\Services\Audit\AccessLogService::class)->markPasswordChanged($uid),
+
                 'get_erp_sales_report' => app(SalesSummaryReportService::class)->run($uid, $args),
                 'get_sale_items_with_cogs' => app(ProfitSummaryReportService::class)->saleItemsWithCogs(
                     $uid, $args['_date_from'] ?? $args['date_from'], $args['_date_to'] ?? $args['date_to'],

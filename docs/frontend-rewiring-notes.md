@@ -135,9 +135,29 @@ round-trips with balance/state verification:
   that's correct Phase 3 business logic, not a bug)
 - `cancel_sale` — real migrated sale flipped `confirmed` → `cancelled` ✅
 
-### RPC backlog (62 of 92 distinct frontend RPC names — NOT yet ported)
+### RPC backlog (55 of 92 distinct frontend RPC names — NOT yet ported)
 
-Calling any of these returns a clean `{"error": {"code":
+Session update (2026-12-16): ported and live-tested 7 more against real
+migrated local-MySQL data — `get_customer_balance`, `list_customers_with_balance`,
+`get_supplier_balance`, `list_suppliers_with_balance`, `get_shop_settings`,
+`log_access_denial`, `mark_password_changed`. New services:
+`app/Services/Party/{Customer,Supplier}QueryService.php`,
+`app/Services/Shop/ShopSettingsService.php`, `app/Services/Audit/AccessLogService.php`.
+
+**Bug found and fixed while porting `list_suppliers_with_balance`:** since
+`balance` is a computed-per-row value, not a DB column, applying SQL
+`LIMIT/OFFSET` *before* computing+sorting by balance returns the wrong
+page (verified wrong against real data: sorting by `balance DESC` with
+`limit=5` returned 5 zero-balance rows while a supplier with balance
+70000 existed). Fixed by fetching *all* matching rows, computing balance
+for each, sorting in PHP, and only then slicing to the requested
+offset/limit — mirroring exactly what the original Postgres function's
+CTE does (computes `balance_val` in the CTE, `ORDER BY` it, `LIMIT` after).
+Any other paginated list RPC ported later whose sort can include a
+computed (non-column) field needs the same care — check this before
+assuming SQL-level pagination is safe.
+
+Calling any of the names below returns a clean `{"error": {"code":
 "NOT_IMPLEMENTED"}, "status": 501}` rather than a silent failure or
 crash, so it's obvious in QA exactly what's missing:
 
@@ -146,16 +166,15 @@ accounts_fresh_start, archive_customer, archive_product, archive_supplier,
 audit_account_reconciliation, audit_imei_integrity, audit_invoice_integrity,
 create_first_shop, create_quick_purchase, edit_cash_transaction,
 export_stock_movements, get_account_period_summary,
-get_cash_account_reconciliation, get_customer_balance,
+get_cash_account_reconciliation,
 get_erp_cash_overview, get_erp_financial_summary, get_executive_dashboard,
 get_expiry_monitor, get_expiry_monitor_summary, get_monthly_profit_trend,
 get_organization_overview, get_organization_shop_summary,
-get_purchase_edit_lock_info, get_sale_items_for_return, get_shop_settings,
-get_supplier_balance, hard_delete_account, hard_delete_purchase,
+get_purchase_edit_lock_info, get_sale_items_for_return,
+hard_delete_account, hard_delete_purchase,
 hard_delete_stock_item, inv_list_current_stock, inv_list_movements,
-inv_stock_valuation, list_customers_with_balance, list_organization_users,
+inv_stock_valuation, list_organization_users,
 list_shop_products, list_shop_role_templates, list_shop_staff,
-list_suppliers_with_balance, log_access_denial, mark_password_changed,
 pur_cancel_return, pur_list_returns, pur_post_product_return,
 pur_post_return, pur_purchase_summary, pur_return_detail,
 pur_returnable_products, pur_supplier_purchases, repair_imei_integrity,
