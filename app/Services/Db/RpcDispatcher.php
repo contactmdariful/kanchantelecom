@@ -265,6 +265,19 @@ class RpcDispatcher
                 ),
                 'get_expiry_monitor_summary' => app(\App\Services\Inventory\ExpiryMonitorService::class)->summary($uid, $args['_shop_id'] ?? $args['shop_id']),
 
+                'list_shop_products' => app(\App\Services\Catalog\ShopProductListService::class)->list(
+                    $uid,
+                    $args['_shop_id'] ?? $args['shop_id'],
+                    $args['_search'] ?? $args['search'] ?? null,
+                    $args['_category_id'] ?? $args['category_id'] ?? null,
+                    $args['_brand_id'] ?? $args['brand_id'] ?? null,
+                    $args['_product_kind'] ?? $args['product_kind'] ?? null,
+                    $args['_status'] ?? $args['status'] ?? null,
+                    array_key_exists('_has_expiry', $args) ? $args['_has_expiry'] : ($args['has_expiry'] ?? null),
+                    (int) ($args['_limit'] ?? $args['limit'] ?? 50),
+                    (int) ($args['_offset'] ?? $args['offset'] ?? 0),
+                ),
+
                 'get_erp_sales_report' => app(SalesSummaryReportService::class)->run($uid, $args),
                 'get_sale_items_with_cogs' => app(ProfitSummaryReportService::class)->saleItemsWithCogs(
                     $uid, $args['_date_from'] ?? $args['date_from'], $args['_date_to'] ?? $args['date_to'],

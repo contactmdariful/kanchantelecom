@@ -135,7 +135,21 @@ round-trips with balance/state verification:
   that's correct Phase 3 business logic, not a bug)
 - `cancel_sale` — real migrated sale flipped `confirmed` → `cancelled` ✅
 
-### RPC backlog (33 of 92 distinct frontend RPC names — NOT yet ported)
+### RPC backlog (32 of 92 distinct frontend RPC names — NOT yet ported)
+
+Session update (2026-12-16, later still): ported and live-tested
+`list_shop_products` (60 of 92 now wired). New service:
+`app/Services/Catalog/ShopProductListService.php`. Note its
+authorization check is deliberately narrower than almost every other
+RPC in this app: the original only checks for the *existence* of any
+`user_shop_roles` row for (caller, shop) - no `status = 'active'`
+filter and no `super_admin` bypass. Ported with the same raw
+existence check rather than `Authz::isShopMember()`, which requires
+an active status and would incorrectly reject a caller the real
+Postgres function allows. Verified this exact asymmetry live: a test
+user with a `suspended` shop role was correctly still authorized and
+got real product rows back (with real category/brand names joined
+in), matching the original's behavior precisely.
 
 Session update (2026-12-16, later still): ported and live-tested 2
 more - `get_expiry_monitor`, `get_expiry_monitor_summary` (59 of 92
@@ -323,7 +337,6 @@ get_erp_cash_overview, get_erp_financial_summary, get_executive_dashboard,
 get_monthly_profit_trend,
 hard_delete_account, hard_delete_purchase,
 hard_delete_stock_item,
-list_shop_products,
 pur_cancel_return, pur_post_product_return,
 pur_post_return, repair_imei_integrity,
 repair_variant_colors_for_product, resolve_drift_alert,
