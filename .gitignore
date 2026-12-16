@@ -14,3 +14,4 @@ auth.json
 /.idea
 /.vscode
 .schema_raw/
+.migrate_supabase/
