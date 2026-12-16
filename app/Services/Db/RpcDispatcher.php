@@ -221,6 +221,30 @@ class RpcDispatcher
                 ),
                 'pur_supplier_purchases' => app(\App\Services\Purchasing\PurchaseReturnQueryService::class)->supplierPurchases($uid, $args['_shop_id'] ?? $args['shop_id']),
 
+                'inv_list_current_stock' => app(\App\Services\Inventory\InventoryStockQueryService::class)->listCurrentStock(
+                    $uid,
+                    $args['_shop_id'] ?? $args['shop_id'],
+                    $args['_search'] ?? $args['search'] ?? null,
+                    $args['_category'] ?? $args['category'] ?? null,
+                    $args['_brand'] ?? $args['brand'] ?? null,
+                    $args['_status'] ?? $args['status'] ?? null,
+                    $args['_tracking'] ?? $args['tracking'] ?? null,
+                    (int) ($args['_limit'] ?? $args['limit'] ?? 50),
+                    (int) ($args['_offset'] ?? $args['offset'] ?? 0),
+                ),
+                'inv_list_movements' => app(\App\Services\Inventory\InventoryStockQueryService::class)->listMovements(
+                    $uid,
+                    $args['_shop_id'] ?? $args['shop_id'],
+                    $args['_product_id'] ?? $args['product_id'] ?? null,
+                    $args['_txn_type'] ?? $args['txn_type'] ?? null,
+                    $args['_from'] ?? $args['from'] ?? null,
+                    $args['_to'] ?? $args['to'] ?? null,
+                    $args['_search'] ?? $args['search'] ?? null,
+                    (int) ($args['_limit'] ?? $args['limit'] ?? 50),
+                    (int) ($args['_offset'] ?? $args['offset'] ?? 0),
+                ),
+                'inv_stock_valuation' => app(\App\Services\Inventory\InventoryStockQueryService::class)->stockValuation($uid, $args['_shop_id'] ?? $args['shop_id']),
+
                 'get_erp_sales_report' => app(SalesSummaryReportService::class)->run($uid, $args),
                 'get_sale_items_with_cogs' => app(ProfitSummaryReportService::class)->saleItemsWithCogs(
                     $uid, $args['_date_from'] ?? $args['date_from'], $args['_date_to'] ?? $args['date_to'],

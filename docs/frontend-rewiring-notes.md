@@ -135,7 +135,28 @@ round-trips with balance/state verification:
   that's correct Phase 3 business logic, not a bug)
 - `cancel_sale` — real migrated sale flipped `confirmed` → `cancelled` ✅
 
-### RPC backlog (40 of 92 distinct frontend RPC names — NOT yet ported)
+### RPC backlog (37 of 92 distinct frontend RPC names — NOT yet ported)
+
+Session update (2026-12-16, later still): ported and live-tested 3
+more - `inv_list_current_stock`, `inv_list_movements`,
+`inv_stock_valuation` (55 of 92 now wired). New service:
+`app/Services/Inventory/InventoryStockQueryService.php`. All three
+are built on the same per-product aggregate the original Postgres
+view `v_inventory_current_stock` computes (count of `in_stock` stock
+items per product, plus `AVG(NULLIF(cost_price, 0))` as the average
+unit cost) - ported as a shared private `currentStockRows()` helper
+reused by all three RPCs rather than three separate queries, mirroring
+how the three originals all select from the one view. Verified
+against real data for the Mobile Dokan Shop: `inv_stock_valuation`'s
+`total_units` (627) matched a direct count of real `in_stock` rows
+exactly, and `product_count` (532) matched the shop's real total
+product count exactly (including zero-stock products, which the
+LEFT JOIN LATERAL in the original view also includes with
+`available_stock=0`); `inv_list_current_stock`'s stock-status filter
+and pagination/total_count returned correct real rows;
+`inv_list_movements` returned real `inventory_ledger` rows including
+one from this session's own earlier testing, correctly ordered newest
+first.
 
 Session update (2026-12-16, later still): ported and live-tested 5
 more read-only purchase-return/supplier RPCs - `pur_list_returns`,
@@ -249,8 +270,7 @@ get_erp_cash_overview, get_erp_financial_summary, get_executive_dashboard,
 get_expiry_monitor, get_expiry_monitor_summary, get_monthly_profit_trend,
 get_organization_overview, get_organization_shop_summary,
 hard_delete_account, hard_delete_purchase,
-hard_delete_stock_item, inv_list_current_stock, inv_list_movements,
-inv_stock_valuation,
+hard_delete_stock_item,
 list_shop_products,
 pur_cancel_return, pur_post_product_return,
 pur_post_return, repair_imei_integrity,
