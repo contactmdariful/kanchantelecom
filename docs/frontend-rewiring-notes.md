@@ -135,7 +135,24 @@ round-trips with balance/state verification:
   that's correct Phase 3 business logic, not a bug)
 - `cancel_sale` — real migrated sale flipped `confirmed` → `cancelled` ✅
 
-### RPC backlog (31 of 92 distinct frontend RPC names — NOT yet ported)
+### RPC backlog (30 of 92 distinct frontend RPC names — NOT yet ported)
+
+Session update (2026-12-16, later still): ported and live-tested
+`get_account_period_summary` (62 of 92 now wired). New service:
+`app/Services/Reports/AccountPeriodSummaryService.php`. Two modes,
+both faithful to the original: given an `_account_id`, reuses the
+already-ported-and-verified `AccountStatementService::openingBalance()`
+(from `get_account_opening_balance`, an earlier phase) plus that
+account's active-transaction inflow/outflow in range; given no
+account, aggregates across every account in the caller's active shop
+- preserving a real edge case in the original rather than tightening
+it: if the caller has no active shop set at all, the original's
+`(v_shop IS NULL OR a.shop_id = v_shop)` filter becomes a no-op and
+sums across every account in every shop, so the port does the same
+rather than throwing or scoping more strictly. Verified against real
+data for Aug 1 - Dec 16, 2026: both the single-account and shop-wide
+inflow/outflow matched independent SQL sums exactly (single account:
+32,500/31,500; shop-wide: 936,765/883,259).
 
 Session update (2026-12-16, later still): ported and live-tested
 `get_monthly_profit_trend` (61 of 92 now wired). New service:
@@ -348,7 +365,7 @@ crash, so it's obvious in QA exactly what's missing:
 accounts_fresh_start,
 audit_account_reconciliation, audit_imei_integrity, audit_invoice_integrity,
 create_first_shop, create_quick_purchase, edit_cash_transaction,
-export_stock_movements, get_account_period_summary,
+export_stock_movements,
 get_cash_account_reconciliation,
 get_erp_cash_overview, get_erp_financial_summary, get_executive_dashboard,
 hard_delete_account, hard_delete_purchase,
