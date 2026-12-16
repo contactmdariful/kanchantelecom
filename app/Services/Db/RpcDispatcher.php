@@ -193,6 +193,9 @@ class RpcDispatcher
                 'list_shop_role_templates' => app(\App\Services\Admin\StaffDirectoryService::class)->listShopRoleTemplates($uid, $args['_shop_id'] ?? $args['shop_id']),
                 'list_shop_staff' => app(\App\Services\Admin\StaffDirectoryService::class)->listShopStaff($uid, $args['_shop_id'] ?? $args['shop_id']),
 
+                'get_purchase_edit_lock_info' => app(\App\Services\Purchasing\PurchaseEditLockInfoService::class)->run($uid, $args['_purchase_id'] ?? $args['purchase_id']),
+                'get_sale_items_for_return' => app(\App\Services\Sales\SaleItemsForReturnService::class)->run($args['_sale_id'] ?? $args['sale_id']),
+
                 'get_erp_sales_report' => app(SalesSummaryReportService::class)->run($uid, $args),
                 'get_sale_items_with_cogs' => app(ProfitSummaryReportService::class)->saleItemsWithCogs(
                     $uid, $args['_date_from'] ?? $args['date_from'], $args['_date_to'] ?? $args['date_to'],

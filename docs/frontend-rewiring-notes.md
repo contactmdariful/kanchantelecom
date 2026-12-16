@@ -135,7 +135,28 @@ round-trips with balance/state verification:
   that's correct Phase 3 business logic, not a bug)
 - `cancel_sale` — real migrated sale flipped `confirmed` → `cancelled` ✅
 
-### RPC backlog (46 of 92 distinct frontend RPC names — NOT yet ported)
+### RPC backlog (44 of 92 distinct frontend RPC names — NOT yet ported)
+
+Session update (2026-12-16, later still): ported and live-tested 2
+more - `get_purchase_edit_lock_info`, `get_sale_items_for_return`. New
+services: `app/Services/Purchasing/PurchaseEditLockInfoService.php`,
+`app/Services/Sales/SaleItemsForReturnService.php`. The second one's
+original Postgres function allocates an invoice's discount across its
+line items proportionally (by line total, ordered `total DESC, id
+ASC`), with the last item absorbing whatever rounding remainder is
+left so the sum of every line's `calc_total` always equals the
+invoice's exact `total_amount` - ported as the same
+window-function-shaped arithmetic (first pass computes every
+non-last item's rounded proportional discount and accumulates their
+allocated total; the last item gets `invoice_net - sum_of_others`
+instead of its own proportional share). Verified against a real
+3-item sale with a real discount (`৳470` off a `৳2200` subtotal,
+`total_amount ৳1730`): each item's `calc_total` matched hand
+recomputation of the same formula exactly (629.09 + 511.14 + 589.77 =
+1730.00, zero rounding drift). Note: this RPC's own Postgres source
+has no authorization check at all in its body (no `auth.uid()` check,
+nothing) - ported faithfully with none either, rather than adding one
+that wasn't in the original.
 
 Session update (2026-12-16, later still): ported and live-tested 3
 more - `list_organization_users`, `list_shop_role_templates`,
@@ -202,7 +223,6 @@ get_cash_account_reconciliation,
 get_erp_cash_overview, get_erp_financial_summary, get_executive_dashboard,
 get_expiry_monitor, get_expiry_monitor_summary, get_monthly_profit_trend,
 get_organization_overview, get_organization_shop_summary,
-get_purchase_edit_lock_info, get_sale_items_for_return,
 hard_delete_account, hard_delete_purchase,
 hard_delete_stock_item, inv_list_current_stock, inv_list_movements,
 inv_stock_valuation,
