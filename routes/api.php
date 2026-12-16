@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\FinanceController;
 use App\Http\Controllers\Api\PurchasesController;
+use App\Http\Controllers\Api\ReturnsController;
 use App\Http\Controllers\Api\SalesController;
 use Illuminate\Support\Facades\Route;
 
@@ -25,4 +26,6 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::post('/purchases/{purchase}/cancel', [PurchasesController::class, 'cancel']);
     Route::post('/purchases/{purchase}/edit', [PurchasesController::class, 'edit']);
+
+    Route::post('/returns/process', [ReturnsController::class, 'processReturnExchange']);
 });

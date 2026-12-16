@@ -496,3 +496,69 @@ into this Laravel system, which has no recompute-override safety net
 *independent of* `DerivesAccountBalance` itself, would reintroduce the
 exact double-counting that was ruled out for Postgres only because of its
 extra trigger layer.
+
+## Returns / exchanges: dead code found, live path ported (16 Dec 2026)
+
+Before porting anything in the returns area, grepped the live frontend
+(`/home/claude/dokan-managment`) for every return/purchase-return RPC
+name to separate what's actually called from what's unreferenced
+leftover code, to avoid repeating the `void_return_exchange` mistake
+(see that function's own note elsewhere in this file) of discovering
+dead code only after investing effort porting it.
+
+**`post_return_settlement(_account_id, _amount, _return_id, _description)`
+is dead code and was *not* ported.** Confirmed two ways:
+- Frontend grep: zero references anywhere in
+  `dokan-managment/src` -- not called from any hook, component, or RPC
+  invocation.
+- Postgres-side: queried `pg_get_functiondef(...)` across every function
+  in the database for the literal text `post_return_settlement` -- no
+  other function calls it either. It is not a helper invoked internally
+  by `process_return_exchange` or anything else; it is simply unused.
+
+Porting it would have meant maintaining a service with no caller and no
+test coverage from real usage. Left unported, matching the
+`void_return_exchange` precedent of flagging rather than blindly
+replicating.
+
+**`process_return_exchange(_payload jsonb)` is live** (confirmed via
+`useReturns.ts`) and was ported in full as
+`App\Services\Returns\ProcessReturnExchangeService` (+ `ReturnItem` model,
+`ReturnsController@processReturnExchange`, `POST /returns/process`).
+This is the actual "process a return, optionally with an exchange"
+entry point used by the app's Return dialog. Notable preserved quirks,
+all deliberate (verified against the live function source, not
+"improved" on):
+
+- If a sale has more than one matching `Due` row, **each** gets the
+  *full* resolved-due amount subtracted (not split proportionally) --
+  this is exactly what the original SQL does (`UPDATE dues SET ... WHERE
+  sale_id = ...`, no per-row division), so it's preserved even though it
+  looks odd.
+- No admin/manager gate on this RPC, unlike `cancel_purchase`/
+  `edit_purchase` -- the original only checks `auth.uid() IS NOT NULL`,
+  so any authenticated shop member can process a return. Preserved as-is.
+- Exchange-item stock lookup **unconditionally overwrites**
+  `unit_cost`/`product_id`/`variant_id` from the replacement stock item,
+  including overwriting with `null` if the stock item isn't found --
+  this reproduces Postgres `SELECT ... INTO`'s real behavior (it clears
+  the target variables on no match) rather than falling back to
+  whatever the payload supplied, which would have been a plausible but
+  incorrect "fix". The resulting error for a missing/wrong-shop
+  replacement unit is the same (slightly misleading, but original)
+  "Replacement unit does not belong to the active shop" message in both
+  cases -- there's no separate "not found" message in the source either.
+- No manual `UPDATE accounts` anywhere in this function (the original
+  doesn't do one here, unlike `cancel_purchase`/`edit_purchase`) --
+  settlement payments are posted as plain `Transaction::create()` rows
+  and `DerivesAccountBalance` does the rest, same as everywhere else.
+
+Tested end-to-end against a real MariaDB instance: full refund of a
+single-item sale (stock restocked, sale zeroed out, due resolved,
+account debited, audit trail written); return + exchange where the
+replacement item costs more and the customer pays the difference
+(exchange sale created, stock allocation moved, account net effect
+verified); and the two up-front validation errors (`no return items`,
+`unauthenticated`). All passing, zero regressions in the five earlier
+suites (`cancel_sale`, due-collection services, balance-guard,
+`cancel_purchase`, `edit_purchase`) after `migrate:fresh`.
