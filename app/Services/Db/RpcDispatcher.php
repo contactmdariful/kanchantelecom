@@ -245,6 +245,13 @@ class RpcDispatcher
                 ),
                 'inv_stock_valuation' => app(\App\Services\Inventory\InventoryStockQueryService::class)->stockValuation($uid, $args['_shop_id'] ?? $args['shop_id']),
 
+                'get_organization_overview' => app(\App\Services\Admin\OrganizationOverviewService::class)->overview($uid),
+                'get_organization_shop_summary' => app(\App\Services\Admin\OrganizationOverviewService::class)->shopSummary(
+                    $uid,
+                    (int) ($args['p_limit'] ?? 10),
+                    (int) ($args['p_offset'] ?? 0),
+                ),
+
                 'get_erp_sales_report' => app(SalesSummaryReportService::class)->run($uid, $args),
                 'get_sale_items_with_cogs' => app(ProfitSummaryReportService::class)->saleItemsWithCogs(
                     $uid, $args['_date_from'] ?? $args['date_from'], $args['_date_to'] ?? $args['date_to'],

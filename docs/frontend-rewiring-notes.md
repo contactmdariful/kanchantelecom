@@ -135,7 +135,27 @@ round-trips with balance/state verification:
   that's correct Phase 3 business logic, not a bug)
 - `cancel_sale` — real migrated sale flipped `confirmed` → `cancelled` ✅
 
-### RPC backlog (37 of 92 distinct frontend RPC names — NOT yet ported)
+### RPC backlog (35 of 92 distinct frontend RPC names — NOT yet ported)
+
+Session update (2026-12-16, later still): ported and live-tested 2
+more - `get_organization_overview`, `get_organization_shop_summary`
+(57 of 92 now wired). New service:
+`app/Services/Admin/OrganizationOverviewService.php`. Both are
+super_admin/organization_manager/any-global-role dashboard RPCs over
+org-wide shop/user/product/customer/supplier/inventory counts, a
+computed health status (critical/warning/healthy from shop-without-
+admin and suspended-shop counts), and (for the overview) the last 15
+audit-log rows touching shop/user/role entities. Verified against
+real data for the single real shop in `ktms_test`: shop/user/product/
+customer/supplier counts all matched independently-verified real
+totals exactly (532 products, 83 customers, 21 suppliers, 2 active
+shop admins); health status correctly `healthy` (one active shop with
+an admin, nothing suspended); `recent_activity` correctly empty since
+none of this dataset's 1509 real audit-log rows match the
+entity_type/action filter (confirmed this is a real-data fact, not a
+query bug, with a direct count query); authorization correctly denied
+(`{"error":{"message":"forbidden"}}`) for an authenticated user with
+no global role at all.
 
 Session update (2026-12-16, later still): ported and live-tested 3
 more - `inv_list_current_stock`, `inv_list_movements`,
@@ -268,7 +288,6 @@ export_stock_movements, get_account_period_summary,
 get_cash_account_reconciliation,
 get_erp_cash_overview, get_erp_financial_summary, get_executive_dashboard,
 get_expiry_monitor, get_expiry_monitor_summary, get_monthly_profit_trend,
-get_organization_overview, get_organization_shop_summary,
 hard_delete_account, hard_delete_purchase,
 hard_delete_stock_item,
 list_shop_products,
