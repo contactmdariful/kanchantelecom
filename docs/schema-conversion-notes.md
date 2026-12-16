@@ -193,3 +193,78 @@ policies via `pg_policies`, 239 policies total at time of writing):
   before any business logic was built on it, to clear 35 known CVEs in
   laravel/framework that had no 11.x patched release (`composer audit`
   confirmed clean afterward).
+
+## Phase 3: business logic (17 Dec 2026, in progress)
+
+Porting the ~216 original Postgres RPC functions/triggers one at a time
+into Laravel Service classes, each pulled fresh from the live Supabase
+project via `pg_get_functiondef` before being ported, then cached (but not
+committed as code) under `.schema_raw/functions/*.sql` for traceability.
+Every original error message, validation order, and locking strategy is
+kept byte-identical; the only differences are the ones the platform
+forces (see each service's class doc comment for specifics).
+
+### `complete_pos_sale(_payload jsonb)` -> `App\Services\Sales\CompletePosSaleService`
+The POS checkout RPC: validates the cart and payment reconciliation,
+creates the `sale` + `sale_items`, resolves COGS per line (extra-line cost,
+else the chosen stock unit's cost, else the product's cost, else the most
+recent confirmed/received purchase cost), allocates inventory (the exact
+unit if given, else FIFO via `ORDER BY created_at ... FOR UPDATE SKIP
+LOCKED`), posts payment transactions and account balance changes, and
+creates a `due` row if underpaid. Verified via `php artisan tinker`: a
+full cash sale (correct stock/profit/balance/due-free result), an
+insufficient-stock case (matches the original's "any stock exists at all"
+check, not just "enough stock"), and a partial-payment case (correct due
+amount and due row).
+
+### `cancel_sale(_sale_id uuid)` -> `App\Services\Sales\CancelSaleService`
+Reverses a confirmed sale: gated to `shop_admin`/`super_admin` via the new
+`Authz::isAdminOrSuper()` (ported from `is_admin_or_super`); voids the
+sale's own payment/change transactions; reverses every due collection made
+against the sale's due; restores allocated stock units to `in_stock` (or,
+for a sale item with a single non-allocated `stock_item_id`, restores that
+unit directly as a fallback, mirroring the original's two code paths);
+deletes the stock allocations; marks the sale `cancelled`; writes an
+`audit_logs` row. Two new supporting services were built alongside it,
+both faithful ports of functions `cancel_sale` depends on:
+
+- `App\Services\Inventory\InventoryService::recordMovement()` ports the
+  richer of `inv_record_movement`'s two Postgres overloads (the one that
+  writes to both `inventory_ledger` and `inventory_movements`, for
+  backward compatibility -- the simpler, ledger-only overload is not
+  currently called by anything ported so far and was left un-ported).
+  Recomputes `running_balance` from the last ledger row for the
+  shop+product, and enforces the same negative-stock guard keyed on
+  `products.allow_negative_stock`.
+- `App\Services\Finance\DueCollectionReversalService::reverse()` ports
+  `_reverse_due_collection_ledger`: if the original `due_collection`
+  transaction is still active, voids it in place; otherwise posts a new
+  debit `due_collection_reversal` transaction. Idempotency note (kept
+  faithful to the original, not "fixed"): the guard that returns
+  `already_reversed` only covers the *second* path (a `due_collection_
+  reversal` transaction already exists for this collection) -- if the
+  first reversal instead voided the original transaction, nothing stops a
+  second call on the same collection id from falling through to posting a
+  fresh reversal. This is the original Postgres function's own behavior,
+  carried over unchanged per the "nothing should change" requirement, not
+  a bug introduced here.
+
+Verified via `php artisan tinker` against a real MariaDB instance across 5
+scenarios: (A) plain cash sale cancelled -- stock restored, transaction
+voided, allocations deleted, audit log written; (B) cancelling an
+already-cancelled sale correctly throws "Sale already cancelled"; (C) a
+partially-paid sale with a due collection against it -- cancelling
+reverses both the sale payment and the due collection, restores stock,
+and reports the correct reversed amount; (D) the `reversal_posted` path's
+own idempotency guard (a second call against the same collection returns
+`already_reversed`); (E) a `cashier`-role user is correctly blocked with
+"Only Shop Admin or Super Admin can cancel sales".
+
+Added `Authz::isAdminOrSuper(?string $uid)`, a direct port of
+`is_admin_or_super(_uid uuid)`: super admin, or an active `shop_admin` in
+the user's current shop.
+
+Next up: `edit_sale_financial` (two overloads), `reverse_due_collection`
+(the public wrapper around `_reverse_due_collection_ledger`, used outside
+of cancellation), `collect_sale_due`, `collect_customer_bulk_due`, then
+purchasing and returns/exchange RPCs.

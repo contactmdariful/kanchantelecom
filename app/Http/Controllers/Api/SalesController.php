@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Services\Sales\CancelSaleService;
 use App\Services\Sales\CompletePosSaleService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\Request;
@@ -20,6 +21,19 @@ class SalesController extends Controller
             $result = $service->run($request->user()?->id, $request->all());
 
             return response()->json($result, 201);
+        } catch (AuthorizationException $e) {
+            return response()->json(['message' => $e->getMessage()], 403);
+        } catch (\RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function cancelSale(Request $request, string $sale, CancelSaleService $service)
+    {
+        try {
+            $result = $service->run($request->user()?->id, $sale);
+
+            return response()->json($result);
         } catch (AuthorizationException $e) {
             return response()->json(['message' => $e->getMessage()], 403);
         } catch (\RuntimeException $e) {

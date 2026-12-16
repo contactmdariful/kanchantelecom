@@ -13,4 +13,5 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/auth/active-shop', [AuthController::class, 'setActiveShop']);
 
     Route::post('/sales/pos', [SalesController::class, 'completePosSale']);
+    Route::post('/sales/{sale}/cancel', [SalesController::class, 'cancelSale']);
 });

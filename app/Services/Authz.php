@@ -217,4 +217,31 @@ class Authz
             ->where('granted', true)
             ->exists();
     }
+
+    /**
+     * Port of is_admin_or_super(_uid uuid): super admin, OR an active
+     * shop_admin in the user's current shop. Used to gate destructive
+     * operations like cancel_sale.
+     */
+    public static function isAdminOrSuper(?string $uid): bool
+    {
+        if (! $uid) {
+            return false;
+        }
+
+        if (self::isSuperAdmin($uid)) {
+            return true;
+        }
+
+        $shopId = self::currentShopId($uid);
+        if ($shopId === null) {
+            return false;
+        }
+
+        return UserShopRole::where('user_id', $uid)
+            ->where('shop_id', $shopId)
+            ->where('status', 'active')
+            ->where('role', 'shop_admin')
+            ->exists();
+    }
 }
