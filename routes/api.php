@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\DbController;
 use App\Http\Controllers\Api\FinanceController;
 use App\Http\Controllers\Api\InventoryController;
 use App\Http\Controllers\Api\PersonalLedgerController;
@@ -66,4 +67,10 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/reports/accounts/{account}/daily-summary', [ReportsController::class, 'accountDailySummary']);
 
     Route::get('/reports/due-aging', [ReportsController::class, 'dueAging']);
+
+    // Phase 6: generic query/RPC shim backing the frontend's
+    // supabase.from()/.rpc() compatibility layer. See
+    // app/Services/Db/ and docs/frontend-rewiring-notes.md.
+    Route::post('/db/query', [DbController::class, 'query']);
+    Route::post('/db/rpc/{function}', [DbController::class, 'rpc']);
 });

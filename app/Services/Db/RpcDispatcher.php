@@ -1,0 +1,212 @@
+<?php
+
+namespace App\Services\Db;
+
+use App\Services\Authz;
+use App\Services\Finance\ChangeDueCollectionAccountService;
+use App\Services\Finance\ChangeSalePaymentAccountService;
+use App\Services\Finance\CollectCustomerBulkDueService;
+use App\Services\Finance\CollectSaleDueService;
+use App\Services\Finance\PostCashTransactionService;
+use App\Services\Finance\PostExpenseService;
+use App\Services\Finance\ReverseDueCollectionService;
+use App\Services\Finance\UpdateExpenseService;
+use App\Services\Finance\VoidCashTransactionService;
+use App\Services\Finance\VoidExpenseService;
+use App\Services\Inventory\InvAdjustStockService;
+use App\Services\Inventory\InvSetOpeningStockService;
+use App\Services\Inventory\MarkItemDamagedService;
+use App\Services\Inventory\ScrapDamagedItemService;
+use App\Services\PersonalLedger\CreatePersonalLedgerTransactionService;
+use App\Services\PersonalLedger\EditPersonalLedgerTransactionService;
+use App\Services\PersonalLedger\VoidPersonalLedgerTransactionService;
+use App\Services\Purchasing\CancelPurchaseService;
+use App\Services\Purchasing\EditPurchaseService;
+use App\Services\Reports\AccountStatementService;
+use App\Services\Reports\DueAgingReportService;
+use App\Services\Reports\ProfitSummaryReportService;
+use App\Services\Reports\SalesSummaryReportService;
+use App\Services\Returns\ProcessReturnExchangeService;
+use App\Services\Returns\VoidReturnExchangeService;
+use App\Services\Sales\CancelSaleService;
+use App\Services\Sales\CompletePosSaleService;
+use App\Services\Sales\EditSaleFinancialService;
+
+/**
+ * Dispatches `supabase.rpc('function_name', args)` calls from the frontend
+ * to the already-ported Laravel services (Phases 3 & 4), by exact RPC name.
+ *
+ * This lets ~109 `.rpc()` call sites across the frontend work with ZERO
+ * code changes - only the wire-protocol shim in client.ts needs to call
+ * POST /api/db/rpc/{name}, and this class routes to the right service.
+ *
+ * RPCs NOT YET implemented (the original app has ~86 distinct RPC names;
+ * this dispatcher covers the ones with an existing Phase 3/4 service) are
+ * listed and tracked in docs/frontend-rewiring-notes.md - calling one of
+ * those returns a clear 501 "not yet implemented" error rather than a
+ * silent failure, so it's obvious in testing/QA exactly what's missing.
+ */
+class RpcDispatcher
+{
+    public function dispatch(string $name, array $args, ?string $uid): array
+    {
+        $shopId = Authz::currentShopId($uid);
+
+        try {
+            $result = match ($name) {
+                'complete_pos_sale' => app(CompletePosSaleService::class)->run($uid, $args),
+                'cancel_sale' => app(CancelSaleService::class)->run($uid, $args['_sale_id'] ?? $args['sale_id'] ?? $args['p_sale_id'] ?? null),
+                'edit_sale_financial' => app(EditSaleFinancialService::class)->run(...$this->editSaleFinancialArgs($uid, $args)),
+
+                'collect_sale_due' => app(CollectSaleDueService::class)->run(
+                    $uid,
+                    $args['_sale_id'] ?? $args['sale_id'],
+                    (float) ($args['_amount'] ?? $args['amount']),
+                    $args['_account_id'] ?? $args['account_id'],
+                    $args['_note'] ?? $args['note'] ?? null,
+                ),
+                'collect_customer_bulk_due' => app(CollectCustomerBulkDueService::class)->run(
+                    $uid,
+                    $args['_customer_id'] ?? $args['customer_id'],
+                    (float) ($args['_amount'] ?? $args['amount']),
+                    $args['_account_id'] ?? $args['account_id'],
+                    $args['_note'] ?? $args['note'] ?? null,
+                ),
+                'reverse_due_collection' => app(ReverseDueCollectionService::class)->run(
+                    $uid,
+                    $args['_collection_id'] ?? $args['collection_id'],
+                    $args['_reason'] ?? $args['reason'] ?? null,
+                ),
+                'change_due_collection_account' => app(ChangeDueCollectionAccountService::class)->run(
+                    $uid,
+                    $args['_collection_id'] ?? $args['collection_id'],
+                    $args['_new_account_id'] ?? $args['new_account_id'],
+                    $args['_reason'] ?? $args['reason'] ?? null,
+                ),
+                'change_sale_payment_account' => app(ChangeSalePaymentAccountService::class)->run(
+                    $uid,
+                    $args['_transaction_id'] ?? $args['transaction_id'],
+                    $args['_new_account_id'] ?? $args['new_account_id'],
+                    $args['_reason'] ?? $args['reason'] ?? null,
+                ),
+
+                'post_cash_transaction' => app(PostCashTransactionService::class)->run($uid, $args),
+                'void_cash_transaction' => app(VoidCashTransactionService::class)->run(
+                    $uid,
+                    $args['_transaction_id'] ?? $args['transaction_id'],
+                    $args['_reason'] ?? $args['reason'],
+                ),
+
+                'post_expense' => app(PostExpenseService::class)->run($uid, $args),
+                'update_expense' => app(UpdateExpenseService::class)->run($uid, $args['_expense_id'] ?? $args['expense_id'], $args),
+                'void_expense' => app(VoidExpenseService::class)->run(
+                    $uid,
+                    $args['_expense_id'] ?? $args['expense_id'],
+                    $args['_reason'] ?? $args['reason'] ?? null,
+                ),
+
+                'inv_adjust_stock' => app(InvAdjustStockService::class)->run($uid, $shopId, $args),
+                'inv_set_opening_stock' => app(InvSetOpeningStockService::class)->run($uid, $shopId, $args),
+                'mark_item_damaged' => app(MarkItemDamagedService::class)->run($uid, $shopId, $args),
+                'scrap_damaged_item' => app(ScrapDamagedItemService::class)->run(
+                    $uid,
+                    $shopId,
+                    $args['_damaged_item_id'] ?? $args['damaged_item_id'],
+                    $args['_stock_item_id'] ?? $args['stock_item_id'],
+                    isset($args['_scrap_value']) ? (float) $args['_scrap_value'] : (isset($args['scrap_value']) ? (float) $args['scrap_value'] : null),
+                ),
+
+                'create_personal_ledger_transaction' => app(CreatePersonalLedgerTransactionService::class)->run($uid, $shopId, $args),
+                'edit_personal_ledger_transaction' => app(EditPersonalLedgerTransactionService::class)->run(
+                    $uid, $shopId, $args['_transaction_id'] ?? $args['transaction_id'], $args,
+                ),
+                'void_personal_ledger_transaction' => app(VoidPersonalLedgerTransactionService::class)->run(
+                    $uid,
+                    $shopId,
+                    $args['_transaction_id'] ?? $args['transaction_id'],
+                    $args['_reason'] ?? $args['reason'],
+                    $args['_voided_by'] ?? $args['voided_by'] ?? $uid,
+                ),
+
+                'cancel_purchase' => app(CancelPurchaseService::class)->run($uid, $args['_purchase_id'] ?? $args['purchase_id']),
+                'edit_purchase' => app(EditPurchaseService::class)->run(...$this->editPurchaseArgs($uid, $args)),
+
+                'process_return_exchange' => app(ProcessReturnExchangeService::class)->run($uid, $args),
+                'void_return_exchange' => app(VoidReturnExchangeService::class)->run(
+                    $uid,
+                    $args['_return_id'] ?? $args['return_id'],
+                    $args['_reason'] ?? $args['reason'],
+                ),
+
+                'set_active_shop' => ['shop' => Authz::setActiveShop($uid, $args['_shop'] ?? $args['shop_id'] ?? $args['shop'])],
+                'has_role' => Authz::hasRole($uid, $args['_role'] ?? $args['role']),
+
+                'get_erp_sales_report' => app(SalesSummaryReportService::class)->run($uid, $args),
+                'get_sale_items_with_cogs' => app(ProfitSummaryReportService::class)->saleItemsWithCogs(
+                    $uid, $args['_date_from'] ?? $args['date_from'], $args['_date_to'] ?? $args['date_to'],
+                ),
+                'get_account_opening_balance' => app(AccountStatementService::class)->openingBalance(
+                    $uid,
+                    $args['_account_id'] ?? $args['account_id'],
+                    $args['_as_of_date'] ?? $args['as_of_date'],
+                ),
+                'get_account_daily_summary' => app(AccountStatementService::class)->dailySummary(
+                    $uid,
+                    $args['_account_id'] ?? $args['account_id'],
+                    $args['_date_from'] ?? $args['date_from'],
+                    $args['_date_to'] ?? $args['date_to'],
+                ),
+
+                default => throw new NotImplementedRpcException($name),
+            };
+
+            return ['data' => $result, 'error' => null];
+        } catch (NotImplementedRpcException $e) {
+            return ['data' => null, 'error' => ['message' => $e->getMessage(), 'code' => 'NOT_IMPLEMENTED'], 'status' => 501];
+        } catch (\Throwable $e) {
+            return ['data' => null, 'error' => ['message' => $e->getMessage()], 'status' => 422];
+        }
+    }
+
+    protected function editSaleFinancialArgs(?string $uid, array $args): array
+    {
+        $g = fn ($k, $def = null) => $args["_{$k}"] ?? $args[$k] ?? $def;
+
+        return [
+            $uid,
+            $g('sale_id'),
+            $g('customer_id'),
+            (float) $g('discount_amount', 0),
+            $g('paid_amount') !== null ? (float) $g('paid_amount') : null,
+            $g('sale_type'),
+            $g('payment_account_id'),
+            $g('notes'),
+            $g('edit_reason'),
+            $g('subtotal') !== null ? (float) $g('subtotal') : null,
+        ];
+    }
+
+    protected function editPurchaseArgs(?string $uid, array $args): array
+    {
+        $g = fn ($k, $def = null) => $args["_{$k}"] ?? $args[$k] ?? $def;
+
+        return [
+            $uid,
+            $g('purchase_id'),
+            $g('invoice_no'),
+            $g('date'),
+            $g('paid_amount') !== null ? (float) $g('paid_amount') : null,
+            $g('notes'),
+            $g('memo_url'),
+            $g('supplier_id'),
+        ];
+    }
+}
+
+class NotImplementedRpcException extends \RuntimeException
+{
+    public function __construct(string $rpcName)
+    {
+        parent::__construct("RPC '{$rpcName}' is not yet ported to Laravel. See docs/frontend-rewiring-notes.md for the tracked backlog.");
+    }
+}
