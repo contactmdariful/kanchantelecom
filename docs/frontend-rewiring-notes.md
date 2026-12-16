@@ -135,7 +135,23 @@ round-trips with balance/state verification:
   that's correct Phase 3 business logic, not a bug)
 - `cancel_sale` — real migrated sale flipped `confirmed` → `cancelled` ✅
 
-### RPC backlog (55 of 92 distinct frontend RPC names — NOT yet ported)
+### RPC backlog (49 of 92 distinct frontend RPC names — NOT yet ported)
+
+Session update (2026-12-16, later): ported and live-tested 6 more -
+`archive_customer`, `restore_customer`, `archive_supplier`,
+`restore_supplier`, `archive_product`, `restore_product`. New service:
+`app/Services/Admin/ArchiveRestoreService.php`. Deliberately preserves a
+real inconsistency in the originals: customer/supplier allow
+super_admin OR shop_admin/manager, but product allows ONLY an explicit
+shop_admin role for the shop - the Postgres source for archive_product/
+restore_product calls `has_shop_role()` with no `is_super_admin()` OR,
+unlike every other variant. Verified against real data: a super_admin
+with no shop role was correctly refused on `archive_product` ("Not
+authorized") but succeeded immediately on `archive_customer`/
+`archive_supplier`; granting that user an explicit `shop_admin` row for
+the shop then made `archive_product`/`restore_product` succeed too. All
+six round-tripped correctly (archived then restored back to `active`)
+against real `ktms_test` rows.
 
 Session update (2026-12-16): ported and live-tested 7 more against real
 migrated local-MySQL data — `get_customer_balance`, `list_customers_with_balance`,
@@ -162,7 +178,7 @@ Calling any of the names below returns a clean `{"error": {"code":
 crash, so it's obvious in QA exactly what's missing:
 
 ```
-accounts_fresh_start, archive_customer, archive_product, archive_supplier,
+accounts_fresh_start,
 audit_account_reconciliation, audit_imei_integrity, audit_invoice_integrity,
 create_first_shop, create_quick_purchase, edit_cash_transaction,
 export_stock_movements, get_account_period_summary,
@@ -178,8 +194,8 @@ list_shop_products, list_shop_role_templates, list_shop_staff,
 pur_cancel_return, pur_list_returns, pur_post_product_return,
 pur_post_return, pur_purchase_summary, pur_return_detail,
 pur_returnable_products, pur_supplier_purchases, repair_imei_integrity,
-repair_variant_colors_for_product, resolve_drift_alert, restore_customer,
-restore_product, restore_supplier, scan_inventory_drift,
+repair_variant_colors_for_product, resolve_drift_alert,
+scan_inventory_drift,
 search_imei_diagnostics, stock_reconciliation_report, unlock_daily_closing,
 update_account_balance, update_customer_financials,
 update_purchase_metadata, update_quick_purchase, update_supplier_financials

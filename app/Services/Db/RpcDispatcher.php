@@ -182,6 +182,13 @@ class RpcDispatcher
                 ),
                 'mark_password_changed' => app(\App\Services\Audit\AccessLogService::class)->markPasswordChanged($uid),
 
+                'archive_customer' => app(\App\Services\Admin\ArchiveRestoreService::class)->archiveCustomer($uid, $args['_id'] ?? $args['id']),
+                'restore_customer' => app(\App\Services\Admin\ArchiveRestoreService::class)->restoreCustomer($uid, $args['_id'] ?? $args['id']),
+                'archive_supplier' => app(\App\Services\Admin\ArchiveRestoreService::class)->archiveSupplier($uid, $args['_id'] ?? $args['id']),
+                'restore_supplier' => app(\App\Services\Admin\ArchiveRestoreService::class)->restoreSupplier($uid, $args['_id'] ?? $args['id']),
+                'archive_product' => app(\App\Services\Admin\ArchiveRestoreService::class)->archiveProduct($uid, $args['_id'] ?? $args['id']),
+                'restore_product' => app(\App\Services\Admin\ArchiveRestoreService::class)->restoreProduct($uid, $args['_id'] ?? $args['id']),
+
                 'get_erp_sales_report' => app(SalesSummaryReportService::class)->run($uid, $args),
                 'get_sale_items_with_cogs' => app(ProfitSummaryReportService::class)->saleItemsWithCogs(
                     $uid, $args['_date_from'] ?? $args['date_from'], $args['_date_to'] ?? $args['date_to'],
