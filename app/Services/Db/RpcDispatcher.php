@@ -252,6 +252,19 @@ class RpcDispatcher
                     (int) ($args['p_offset'] ?? 0),
                 ),
 
+                'get_expiry_monitor' => app(\App\Services\Inventory\ExpiryMonitorService::class)->monitor(
+                    $uid,
+                    $args['_shop_id'] ?? $args['shop_id'],
+                    $args['_status'] ?? $args['status'] ?? null,
+                    $args['_product_id'] ?? $args['product_id'] ?? null,
+                    $args['_supplier_id'] ?? $args['supplier_id'] ?? null,
+                    $args['_from'] ?? $args['from'] ?? null,
+                    $args['_to'] ?? $args['to'] ?? null,
+                    (int) ($args['_limit'] ?? $args['limit'] ?? 50),
+                    (int) ($args['_offset'] ?? $args['offset'] ?? 0),
+                ),
+                'get_expiry_monitor_summary' => app(\App\Services\Inventory\ExpiryMonitorService::class)->summary($uid, $args['_shop_id'] ?? $args['shop_id']),
+
                 'get_erp_sales_report' => app(SalesSummaryReportService::class)->run($uid, $args),
                 'get_sale_items_with_cogs' => app(ProfitSummaryReportService::class)->saleItemsWithCogs(
                     $uid, $args['_date_from'] ?? $args['date_from'], $args['_date_to'] ?? $args['date_to'],

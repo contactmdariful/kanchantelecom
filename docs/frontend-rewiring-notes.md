@@ -135,7 +135,40 @@ round-trips with balance/state verification:
   that's correct Phase 3 business logic, not a bug)
 - `cancel_sale` — real migrated sale flipped `confirmed` → `cancelled` ✅
 
-### RPC backlog (35 of 92 distinct frontend RPC names — NOT yet ported)
+### RPC backlog (33 of 92 distinct frontend RPC names — NOT yet ported)
+
+Session update (2026-12-16, later still): ported and live-tested 2
+more - `get_expiry_monitor`, `get_expiry_monitor_summary` (59 of 92
+now wired). New service: `app/Services/Inventory/ExpiryMonitorService.php`,
+built on the same per-batch status computation as the Postgres view
+`v_batch_expiry_status` (active `inventory_batches` with an expiry
+date, for `has_expiry` products only: `quantity_on_hand` from the
+ledger, and a fresh/nearing_expiry/return_now/expired status from
+days-remaining vs. per-product, falling back to per-shop, falling
+back to a hardcoded default, alert/return-window day thresholds).
+
+**Bug found and fixed before committing** (caught via a tinker sanity
+check against known dates, before even hitting the RPC): the initial
+days-remaining calculation compared `Carbon::now('Asia/Dhaka')->startOfDay()`
+against `Carbon::parse($expiry_date)->startOfDay()` (parsed in the
+app's default timezone) - a 6-hour UTC/Dhaka offset between the two
+midnights produced a *fractional* day count (e.g. `4.25` instead of
+`4`), which would have put every batch right at a status threshold
+one day off from correct. Fixed by re-parsing "today" through a plain
+date string with no timezone attached, matching how the DATE-typed
+`expiry_date` column is parsed, before diffing.
+
+Verified: only one real expiry-tracked batch exists in `ktms_test`,
+and its real `quantity_on_hand` is correctly `0` (already fully sold
+out), so both RPCs correctly return empty/zero against it - confirmed
+this is a real-data fact via a direct ledger sum, not a query bug.
+Since that left none of the 4 status branches exercised by real data,
+built a temporary synthetic product with 4 batches (one per status,
+chosen via its own `expiry_alert_days=100`/`supplier_return_window_days=5`
+so all 4 branches are reachable) and confirmed each one computed the
+exact expected status, `days_remaining`, and `expiry_date ASC`
+ordering, plus `get_expiry_monitor_summary`'s per-status counts and
+stock-value sums - all fully cleaned up afterward.
 
 Session update (2026-12-16, later still): ported and live-tested 2
 more - `get_organization_overview`, `get_organization_shop_summary`
@@ -287,7 +320,7 @@ create_first_shop, create_quick_purchase, edit_cash_transaction,
 export_stock_movements, get_account_period_summary,
 get_cash_account_reconciliation,
 get_erp_cash_overview, get_erp_financial_summary, get_executive_dashboard,
-get_expiry_monitor, get_expiry_monitor_summary, get_monthly_profit_trend,
+get_monthly_profit_trend,
 hard_delete_account, hard_delete_purchase,
 hard_delete_stock_item,
 list_shop_products,
