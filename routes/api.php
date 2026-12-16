@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\FinanceController;
+use App\Http\Controllers\Api\PurchasesController;
 use App\Http\Controllers\Api\SalesController;
 use Illuminate\Support\Facades\Route;
 
@@ -21,4 +22,6 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/customers/{customer}/collect-bulk-due', [FinanceController::class, 'collectCustomerBulkDue']);
     Route::post('/due-collections/{collection}/reverse', [FinanceController::class, 'reverseDueCollection']);
     Route::post('/due-collections/{collection}/change-account', [FinanceController::class, 'changeDueCollectionAccount']);
+
+    Route::post('/purchases/{purchase}/cancel', [PurchasesController::class, 'cancel']);
 });
