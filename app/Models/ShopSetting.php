@@ -6,7 +6,15 @@ use Illuminate\Database\Eloquent\Model;
 
 class ShopSetting extends Model
 {
-    use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    // shop_id is the table's actual primary key (DESCRIBE shop_settings:
+    // `shop_id` ... PRI, no separate `id` column exists at all) - it is
+    // always supplied explicitly by the caller (one settings row per
+    // shop), never auto-generated, so HasUuids (which would try to
+    // generate a value for a nonexistent `id` column on create) does not
+    // apply here and was a pre-existing bug: Eloquent's default
+    // $primaryKey of 'id' made any ->save() on an existing row run
+    // `update ... where id is null`, silently matching zero rows.
+    protected $primaryKey = 'shop_id';
     protected $table = "shop_settings";
     public $timestamps = false;
     protected $keyType = "string";
