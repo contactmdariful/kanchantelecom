@@ -641,3 +641,57 @@ double-void rejected; voiding an unknown return rejected. All passing,
 zero regressions across the full existing suite (`cancel_sale`,
 due-collection services, balance-guard, `cancel_purchase`,
 `edit_purchase`, `process_return_exchange`) after `migrate:fresh`.
+
+## post_cash_transaction / void_cash_transaction (16 Dec 2026)
+
+Straightforward ports of manual "Cash In"/"Cash Out" entry posting and
+voiding. `post_cash_transaction` gates on `has_any_role` (any active
+shop member, not just admin/manager -- ported as `Authz::hasAnyRole`,
+new helper) and posts either a single transaction, or -- when a
+`counter_account_id` is supplied -- a linked pair of transactions
+(a transfer between two of the shop's own accounts) sharing one
+`reference_id` and a `cash_in_linked`/`cash_out_linked` `reference_type`.
+No manual account-balance math anywhere (the original doesn't do any
+here either); `DerivesAccountBalance` handles it on each `Transaction`
+save, as everywhere else in this port.
+
+`void_cash_transaction` is deliberately narrow: it only accepts
+`reference_type IN ('manual', 'cash_in_linked', 'cash_out_linked')` --
+i.e. only entries `post_cash_transaction` itself could have created --
+and rejects anything else (a sale/purchase/return transaction) with a
+message naming the correct module to use instead. For a linked
+transfer, voiding either leg voids both (matched by shared
+`reference_id`+`reference_type`). The original's own manual
+`UPDATE accounts SET current_balance = ...` per leg is omitted as
+redundant, same reasoning as everywhere else.
+
+**Confirmed working exactly like the original's own non-negative-balance
+trigger would**: voiding an old deposit that later withdrawals have
+already spent is correctly rejected with the same
+`insufficient_account_balance` message `DerivesAccountBalance` produces
+elsewhere -- this isn't a bug, it's the same protection the original's
+`trg_accounts_non_negative_balance` trigger provides (it fires on
+*every* `current_balance` update, including the one `void_cash_transaction`
+itself performs in Postgres). Caught this during test-writing when an
+initial test tried to void a deposit after other transactions had
+already spent part of it; fixed the *test* (used an isolated account)
+rather than the service, since the rejection is correct behavior.
+
+Added `App\Services\Authz::hasAnyRole($uid, $shopId)` (port of
+`has_any_role`: super admin OR any active role in the shop) as a new
+reusable primitive alongside the existing `isSuperAdmin`/`hasShopRole`/
+`isShopMember`.
+
+New: `App\Services\Finance\PostCashTransactionService`,
+`App\Services\Finance\VoidCashTransactionService`,
+`FinanceController@postCashTransaction`/`voidCashTransaction`,
+`POST /cash-transactions`, `POST /cash-transactions/{transaction}/void`.
+
+Tested against a real MariaDB instance: simple cash_in/cash_out, a
+linked cash->bank transfer (both legs posted/matched correctly),
+validation errors (bad kind, non-positive amount, same account used
+twice, cross-shop account), voiding a fresh isolated deposit, voiding
+a linked transfer (both legs reversed, both balances restored), the
+non-negative-guard rejection above, rejecting a non-cash
+`reference_type`, double-void, blank reason, and unknown transaction.
+All passing, zero regressions across the full prior suite.

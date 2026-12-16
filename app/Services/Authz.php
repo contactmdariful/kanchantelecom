@@ -84,6 +84,17 @@ class Authz
             ->exists();
     }
 
+    /**
+     * Port of has_any_role(_uid uuid): super admin, or any active role
+     * (whatever it is) in the given/active shop. Used by RPCs that only
+     * gate on "is this an authenticated, recognized shop member" rather
+     * than a specific role list.
+     */
+    public static function hasAnyRole(?string $uid, ?string $shopId): bool
+    {
+        return self::isSuperAdmin($uid) || self::isShopMember($uid, $shopId);
+    }
+
     public static function hasPermission(?string $uid, ?string $shopId, string $key): bool
     {
         if (! $uid || ! $shopId) {
