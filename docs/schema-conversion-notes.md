@@ -143,3 +143,53 @@ Audit trail of every non-trivial judgment call made while converting the schema.
 ## Model class naming exceptions
 
 - `returns` table -> `SalesReturn` model, `return_items` -> `SalesReturnItem` (PHP reserves `return` as a keyword; a class literally named `Return` is illegal).
+
+## Phase 2: auth, shop isolation, roles/permissions (16 Dec 2026)
+
+Ported from the live Supabase project (functions pulled via `pg_get_functiondef`,
+policies via `pg_policies`, 239 policies total at time of writing):
+
+- `current_shop_id()`, `is_super_admin()`, `has_role()`, `has_shop_role()`,
+  `is_shop_member()`, `has_permission()` -> `App\Services\Authz` (exact
+  logic, same table reads, same membership/super-admin fallback rules).
+- `set_active_shop(_shop uuid)` RPC -> `Authz::setActiveShop()`, called from
+  `POST /api/auth/active-shop`.
+- `handle_new_user()` trigger -> `AuthController::register()`: creates the
+  `profiles` row and makes the very first registered user `super_admin`,
+  exactly like the original trigger's bootstrap behavior.
+- Supabase Auth (GoTrue + JWT) -> Laravel's own `users` table (uuid PK,
+  so every existing `created_by`/`user_id` FK across the schema could point
+  at it unchanged) + Sanctum personal access tokens for both the web SPA
+  and the Android app. Sanctum's `personal_access_tokens` migration was
+  changed from `morphs()` to `uuidMorphs()` to match.
+- The universal, table-independent half of RLS -- "a row belongs to
+  `shop_id = current_shop_id()`, readable by its shop's members or any
+  super admin" -- is now `App\Models\Scopes\ShopScope` (an Eloquent global
+  scope) + `App\Models\Concerns\BelongsToShop` (auto-fills `shop_id` on
+  create). Applied to all 65 models whose table has a `shop_id` column.
+  This also naturally resolves every column the Phase 1 generator flagged
+  as `APP_MUST_SET_SHOP_ID` (no Postgres default could be mapped because
+  the default was `current_shop_id()`) -- the app now sets it the same way,
+  at create time, from the authenticated user's active shop.
+- **Not** ported to the blanket scope: `user_active_shop`, `user_shop_roles`,
+  `user_permissions`. These three tables are the authorization system
+  itself and their real access rules are not "current shop only" (e.g. a
+  user can read their own `user_shop_roles` rows across every shop they
+  belong to, not just the active one) -- see the comment in each model.
+- **Deferred to Phase 3**, by design: the per-action, per-role write gates
+  that sat on top of the blanket shop scope in the original 239 policies
+  (e.g. only `shop_admin`/`manager` may delete a `sale` or an `account`;
+  only `shop_admin` may update `user_shop_roles`). These varied table by
+  table and action by action, so they belong next to each feature's
+  business logic as Laravel Policy classes/Gates built on
+  `Authz::hasShopRole()` / `Authz::hasPermission()`, not as a generic rule.
+- Verified: `php artisan migrate:fresh` (88 tables, 204 FKs incl. 35 to
+  `users`) + a full HTTP round trip (register -> first user becomes
+  super_admin -> token issued -> `/me` reflects it -> login/wrong-password/
+  logout all behave correctly) + a shop-isolation smoke test confirming a
+  non-admin user only sees their own shop's rows while an unauthenticated/
+  console context sees everything (service-role-equivalent access).
+- Framework upgraded from Laravel 11 to Laravel 12 (`^12.0`) at this point,
+  before any business logic was built on it, to clear 35 known CVEs in
+  laravel/framework that had no 11.x patched release (`composer audit`
+  confirmed clean afterward).
