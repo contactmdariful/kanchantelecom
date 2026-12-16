@@ -251,14 +251,41 @@ function's own `ORG_ROLES` set and `src/lib/permissions.ts`), and
 the port of `supabase.auth.updateUser({ password })`, which the frontend
 calls directly as a GoTrue method, not as an edge function.
 
-**Still not ported** (the other 8 frontend-called functions, all
-mutating/admin-action functions - shop/user provisioning, SMS, shop
-settings): calling any of these via `/api/functions/{name}` right now
-returns a clean 501, same NOT_IMPLEMENTED pattern as the RPC backlog.
-`verify-current-password` and `reset-shop-admin-password` aren't called
-directly from the frontend by name in the current grep, but are
-plausibly invoked *by* `manage-shop-admin-lifecycle` or similar - check
-when porting that one rather than assuming they're dead code.
+**All 9 frontend-called edge functions are now ported** (2026-12-16,
+`kanchantelecom@738e9b0`): `update-shop-settings`, `send-sms`,
+`activate-shop-admin`, `create-shop-staff`, `create-shop-with-admin`,
+`manage-organization-user`, `manage-shop-staff` are full faithful ports,
+each verified end-to-end against real `ktms_test` data with throwaway
+test accounts (create-shop-with-admin -> create-shop-staff chained
+successfully; manage-shop-staff's full suspend/reset_password/reactivate
+cycle verified against real `user_shop_roles` rows). `create-user` and
+`fresh-stock-reset` are ported as **always-403**, deliberately - see
+`App\Services\Admin\LegacyUserRolesCheck`: both originals authorize
+against a `user_roles` table confirmed (via `information_schema` on the
+live Supabase project) not to exist anymore, so both are already
+dead/unreachable for everyone in current production. Fixing that gate
+would be new, unrequested behavior (`fresh-stock-reset` wipes
+transactional data), not a faithful port.
+
+Two real bugs found and fixed while wiring these up against real data
+(neither is edge-function-specific - both were latent since whichever
+earlier phase touched these tables):
+- `ShopSetting` model had no `$primaryKey` override; `shop_settings`'
+  real primary key is `shop_id` (there is no `id` column at all -
+  confirmed via `DESCRIBE`). Every `->save()` on an existing row
+  silently updated zero rows (`where id is null`). Fixed.
+- `sms_logs.shop_id` is `NOT NULL` with a Postgres default of
+  `current_shop_id()` in the original schema that the Laravel migration
+  didn't replicate. Fixed by resolving `Authz::currentShopId($callerId)`
+  explicitly in `SendSmsService` before every insert.
+
+Remaining of the 18-function full inventory (not called from this
+frontend, so not ported and not blocking anything here):
+`send-shop-invitation`, `manage-shop-lifecycle`,
+`manage-shop-admin-lifecycle`, `verify-current-password`,
+`create-organization-user`, `cancel-shop-invitation`,
+`reset-shop-admin-password`, and the `sms-reminder-cron` pg_cron job
+(see its own note above - a scheduler task, not an HTTP-dispatch one).
 
 ## client.ts dual-mode shim: built and verified (2026-12-16)
 
