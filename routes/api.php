@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\FinanceController;
+use App\Http\Controllers\Api\InventoryController;
 use App\Http\Controllers\Api\PurchasesController;
 use App\Http\Controllers\Api\ReturnsController;
 use App\Http\Controllers\Api\SalesController;
@@ -30,6 +31,11 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/expenses', [FinanceController::class, 'postExpense']);
     Route::post('/expenses/{expense}', [FinanceController::class, 'updateExpense']);
     Route::post('/expenses/{expense}/void', [FinanceController::class, 'voidExpense']);
+
+    Route::post('/inventory/adjust', [InventoryController::class, 'adjustStock']);
+    Route::post('/inventory/opening-stock', [InventoryController::class, 'setOpeningStock']);
+    Route::post('/inventory/mark-damaged', [InventoryController::class, 'markItemDamaged']);
+    Route::post('/inventory/scrap-damaged', [InventoryController::class, 'scrapDamagedItem']);
 
     Route::post('/purchases/{purchase}/cancel', [PurchasesController::class, 'cancel']);
     Route::post('/purchases/{purchase}/edit', [PurchasesController::class, 'edit']);

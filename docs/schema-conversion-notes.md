@@ -751,3 +751,81 @@ on void, voiding (balance restored, transaction voided, expense row
 hard-deleted, audit logs for both update and void), and the two
 not-found/validation errors. All passing, zero regressions across the
 full prior suite.
+
+## inv_adjust_stock / inv_set_opening_stock / mark_item_damaged / scrap_damaged_item (16 Dec 2026)
+
+**Discovered and fixed a real gap before it shipped, not during testing
+this time but during code review of the port itself**: Postgres
+actually has **two overloads** of `inv_record_movement` (confirmed via
+`pg_get_functiondef`, both overloads pulled together):
+
+- The richer 11-ending-in-4-extra-params overload (`..., _notes,
+  _stock_item_id, _variant_id, _batch_id, _serial_id`) ALSO inserts into
+  `inventory_movements` for backward compatibility -- and that table's
+  `reference_id` column is **NOT NULL** (confirmed via
+  `information_schema.columns`). This is the overload sale/purchase/
+  return code calls, always with a real reference_id, and the one
+  `InventoryService::recordMovement` already ported in an earlier
+  segment.
+- The simpler 11-positional-arg overload (`..., _reference_type,
+  _reference_id, _batch_id, _serial_id, _notes`) only inserts into
+  `inventory_ledger` (whose `reference_id` **is** nullable) and never
+  touches `inventory_movements` at all. **This is the overload
+  `inv_adjust_stock` and `inv_set_opening_stock` actually call**, always
+  with `_reference_id = NULL`.
+
+Conflating the two by just making `recordMovement()`'s `referenceId`
+parameter nullable (the first instinct) would have silently violated
+`inventory_movements.reference_id`'s NOT NULL constraint the moment a
+caller of the simpler overload passed null through. Caught this by
+re-reading `recordMovement()`'s own internals before reusing it, not by
+a failing test. Fixed by adding a second, genuinely separate method --
+`InventoryService::recordLedgerMovement()` -- that mirrors the simpler
+overload exactly (ledger-only, no `inventory_movements` write, a truly
+nullable `reference_id`), and refactoring the shared ledger-row-insert
+logic (product lock, balance/negative-stock guard, ledger insert) into
+one private `insertLedgerRow()` both public methods call, so there's
+one guard implementation, not two copies that could drift.
+
+- `inv_adjust_stock`: gated to shop_admin/manager/inventory_staff/super_admin.
+  `direction` ('increase'/'decrease') picks quantity_in vs quantity_out;
+  `reason='damage'` maps to ledger `txn_type='damage'`, everything else
+  (`loss`/`found`/`correction`/`other` -- the real
+  `inventory_adjustment_reason` enum values, confirmed via the
+  migration) maps to `'stock_adjustment'`. Posts via
+  `recordLedgerMovement()` and an `inventory_adjustments` audit row.
+- `inv_set_opening_stock`: **only the simpler 6-param overload was
+  ported** -- confirmed via frontend grep (`useInventory.ts`) that the
+  UI only ever calls the 6-param version; the richer 9-param overload
+  (batch_number/manufacturing_date/expiry_date, confirmed to exist in
+  Postgres via the same `pg_get_functiondef` query) is unused from the
+  UI and was left unported, same "don't port dead/unreferenced code"
+  policy as `post_return_settlement`. Rejects a second call for the
+  same shop+product (`opening stock already set`).
+- `mark_item_damaged`: deliberately **no role gate at all** beyond
+  `auth.uid() IS NOT NULL` -- preserved exactly, not widened or
+  narrowed. Blocks marking a `sold` item damaged with a message
+  pointing to the Returns flow instead, and blocks anything not
+  currently `in_stock`.
+- `scrap_damaged_item`: manager/shop_admin/super_admin only
+  (`is_manager_in_shop()` -> the already-ported `Authz::isManager()`).
+  Flips the damaged_items row to `scrapped` (with `scrapped_date` and
+  an optional overridden `scrap_value`) and the stock_items row to
+  `scrapped` too, but only if it's still `damaged` (matching the
+  original's own `AND status = 'damaged'` guard on that UPDATE).
+
+New: `App\Services\Inventory\InvAdjustStockService`,
+`InvSetOpeningStockService`, `MarkItemDamagedService`,
+`ScrapDamagedItemService`, `InventoryController` (new controller),
+`POST /inventory/adjust`, `/inventory/opening-stock`,
+`/inventory/mark-damaged`, `/inventory/scrap-damaged`.
+
+Tested against a real MariaDB instance: opening stock set once then
+rejected on a second attempt (and confirmed no `inventory_movements`
+row is written, only `inventory_ledger`); the shop-role gate on
+adjust-stock; increase/decrease adjustments with both reason-to-txn_type
+mappings and correct running-balance math; the no-gate-at-all behavior
+of mark-damaged (a cashier can call it) plus its sold/already-damaged/
+blank-reason rejections; the manager-only gate and cross-shop checks on
+scrap; and the conditional stock-item flip. All passing, zero
+regressions across the full prior suite (ten test files now).
