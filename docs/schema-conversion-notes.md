@@ -829,3 +829,73 @@ of mark-damaged (a cashier can call it) plus its sold/already-damaged/
 blank-reason rejections; the manager-only gate and cross-shop checks on
 scrap; and the conditional stock-item flip. All passing, zero
 regressions across the full prior suite (ten test files now).
+
+## create_ / edit_ / void_personal_ledger_transaction (16 Dec 2026)
+
+Ported the "Amanat/Hawlat" personal ledger feature -- informal deposits,
+withdrawals, loans given/received, and balance adjustments tracked
+against a person (`personal_ledger_people`) who is not a customer or
+supplier, each one also posting a real account transaction.
+
+Key point carried over exactly: `personal_ledger_people.current_balance`
+is **not** ledger-derived the way `accounts.current_balance` is -- there
+is no Postgres trigger recomputing it from a transaction history, just a
+plain `UPDATE ... SET current_balance = current_balance + delta`, so
+this port updates it the same direct, incremental way rather than
+inventing a recompute mechanism that doesn't exist in the source system.
+The *account* side of each entry, by contrast, goes through the normal
+`Transaction` save -> `SyncsAccountBalance` -> `DerivesAccountBalance`
+path; the original's own final manual `UPDATE accounts SET
+current_balance = ...` is omitted as redundant, same as every other RPC
+in this port that has one.
+
+- `create_personal_ledger_transaction`: any shop member (`has_any_role`).
+  `deposit`/`hawlat_received` credit the person and the account;
+  `withdraw`/`expense`/`hawlat_given` debit both; `adjustment` credits
+  unless `notes` contains "debit" or "decrease" (case-insensitive),
+  exactly matching the original's `ILIKE '%debit%' OR ILIKE '%decrease%'`
+  check -- a slightly odd design (reading the posting direction out of
+  free-text notes) but preserved as-is, not "improved". `expense`/
+  `adjustment` require a non-empty `purpose`. Posts the account
+  transaction first with `reference_id = NULL`, then patches it to point
+  at the newly-created ledger transaction's id -- mirroring the
+  original's own two-step `INSERT ... RETURNING` then `UPDATE
+  transactions SET reference_id = ...` exactly (it can't know the ledger
+  row's id until after inserting it either).
+- `void_personal_ledger_transaction`: Shop Admin / Super Admin only.
+  Reverses the person's balance and posts a **new** reversing
+  transaction (`reference_type='personal_ledger_void'`) -- it does
+  **not** flip the original account transaction to voided at all, unlike
+  almost every other void-style RPC in this system. Confirmed this is
+  the original's actual behavior, not an omission: it only ever
+  `INSERT`s a reversing leg. For the `adjustment` case, the reversal
+  direction is determined by checking whether the *linked* account
+  transaction was posted as a credit (same ambiguity-resolution
+  approach as creation, just inspecting the stored transaction instead
+  of free-text notes).
+- `edit_personal_ledger_transaction`: literally "void the old one, then
+  create a new one carrying forward whatever fields weren't
+  overridden" -- not a true in-place edit, matching the original's own
+  `PERFORM void(...)` then `RETURN create(...)` body exactly. It has
+  **no permission check of its own**; it inherits void's admin-or-super
+  gate transitively (confirmed by testing: a cashier's edit call fails
+  with void's own error message, not a separate edit-specific one).
+
+New: `App\Services\PersonalLedger\CreatePersonalLedgerTransactionService`,
+`EditPersonalLedgerTransactionService`, `VoidPersonalLedgerTransactionService`,
+`PersonalLedgerController` (new controller),
+`POST /personal-ledger/transactions`,
+`/personal-ledger/transactions/{transaction}/edit`,
+`/personal-ledger/transactions/{transaction}/void`.
+
+Tested against a real MariaDB instance: deposit/hawlat_given/both
+adjustment-direction branches with correct person+account balance math;
+every validation error; the admin-or-super gate on void (and its
+cross-shop check); a full void with correct reversal math, confirming
+the original account transaction is left active (not voided); double-void
+rejection; edit's void-then-recreate behavior (new ledger transaction
+id, old one marked voided with reason "Edited / replaced", new one
+carrying the updated amount); edit's gate inherited from void (cashier
+blocked with void's own message); and editing an already-voided
+transaction rejected. All passing, zero regressions across the full
+prior suite (eleven test files now).

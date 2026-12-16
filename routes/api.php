@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\FinanceController;
 use App\Http\Controllers\Api\InventoryController;
+use App\Http\Controllers\Api\PersonalLedgerController;
 use App\Http\Controllers\Api\PurchasesController;
 use App\Http\Controllers\Api\ReturnsController;
 use App\Http\Controllers\Api\SalesController;
@@ -36,6 +37,10 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/inventory/opening-stock', [InventoryController::class, 'setOpeningStock']);
     Route::post('/inventory/mark-damaged', [InventoryController::class, 'markItemDamaged']);
     Route::post('/inventory/scrap-damaged', [InventoryController::class, 'scrapDamagedItem']);
+
+    Route::post('/personal-ledger/transactions', [PersonalLedgerController::class, 'create']);
+    Route::post('/personal-ledger/transactions/{transaction}/edit', [PersonalLedgerController::class, 'edit']);
+    Route::post('/personal-ledger/transactions/{transaction}/void', [PersonalLedgerController::class, 'void']);
 
     Route::post('/purchases/{purchase}/cancel', [PurchasesController::class, 'cancel']);
     Route::post('/purchases/{purchase}/edit', [PurchasesController::class, 'edit']);
