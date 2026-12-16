@@ -41,4 +41,9 @@ class Account extends Model
     {
         return $this->belongsTo(Shop::class, "shop_id");
     }
+
+    public function transactions()
+    {
+        return $this->hasMany(Transaction::class, "account_id");
+    }
 }

@@ -1,0 +1,259 @@
+<?php
+
+namespace App\Services\Reports;
+
+use App\Models\Account;
+use App\Models\Due;
+use App\Models\PersonalLedgerPerson;
+use App\Models\Purchase;
+use App\Models\Sale;
+use App\Services\Authz;
+use App\Services\BdDate;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Carbon;
+
+/**
+ * Faithful Laravel port of the dashboard-overview data the React frontend's
+ * src/hooks/useDashboardOverview.ts pulls directly from Supabase (plain
+ * table queries + the get_erp_cash_overview RPC). Kept as five separate
+ * methods -- one per original query/RPC -- so each maps 1:1 onto a
+ * separate React Query hook/endpoint, exactly like the frontend already
+ * splits them (useSalesOverview, useAccountsOverview,
+ * useCustomerDueOverview, useAmanatHawlatOverview, useRecentPurchases).
+ * This keeps the eventual Phase 6 frontend rewiring mechanical.
+ */
+class DashboardOverviewService
+{
+    private const REVENUE_SALE_STATUSES = ['confirmed', 'partially_returned'];
+
+    /**
+     * Port of useSalesOverview(): today/week/month buckets + a 7-day series.
+     * All date-bucket math is done in PHP against the shop's local (Asia/Dhaka)
+     * calendar day, matching the frontend's UTC-anchored arithmetic (both are
+     * timezone-safe ways of avoiding the toISOString() local-midnight bug
+     * documented in docs/schema-conversion-notes.md).
+     */
+    public function salesOverview(?string $uid): array
+    {
+        $shopId = $this->shop($uid);
+
+        $today = BdDate::today();
+        $todayCarbon = Carbon::parse($today);
+        // BD week starts Sunday, same as startOfWeekBD() in the frontend.
+        $weekStart = $todayCarbon->copy()->startOfWeek(Carbon::SUNDAY)->toDateString();
+        $monthStart = $todayCarbon->copy()->startOfMonth()->toDateString();
+
+        $days = [];
+        for ($i = 6; $i >= 0; $i--) {
+            $days[] = $todayCarbon->copy()->subDays($i)->toDateString();
+        }
+        $from = min($monthStart, $weekStart, $days[0]);
+
+        $allRows = Sale::where('shop_id', $shopId)
+            ->whereIn('status', self::REVENUE_SALE_STATUSES)
+            ->where('date', '>=', $from)
+            ->orderBy('date')->orderBy('id')
+            ->get(['id', 'date', 'sale_type', 'total_amount', 'paid_amount', 'due_amount']);
+
+        $monthRows = $allRows->filter(fn ($r) => $r->date->toDateString() >= $monthStart);
+
+        $bucket = function ($rows) {
+            $total = $rows->sum(fn ($r) => (float) $r->total_amount);
+            $paid = $rows->sum(fn ($r) => (float) $r->paid_amount);
+            $due = $rows->sum(fn ($r) => (float) $r->due_amount);
+            $cashCount = $rows->where('sale_type', 'cash')->count();
+            $dueCount = $rows->count() - $cashCount;
+
+            return [
+                'total' => $total, 'paid' => $paid, 'due' => $due,
+                'count' => $rows->count(), 'cashCount' => $cashCount, 'dueCount' => $dueCount,
+            ];
+        };
+
+        $series = array_map(function ($d) use ($allRows) {
+            $dayRows = $allRows->filter(fn ($r) => $r->date->toDateString() === $d);
+
+            return [
+                'date' => $d,
+                'label' => substr($d, 5),
+                'total' => $dayRows->sum(fn ($r) => (float) $r->total_amount),
+            ];
+        }, $days);
+
+        $weekRows = $allRows->filter(fn ($r) => $r->date->toDateString() >= $weekStart);
+
+        return [
+            'today' => $bucket($monthRows->filter(fn ($r) => $r->date->toDateString() === $today)),
+            'week' => $bucket($weekRows),
+            'month' => $bucket($monthRows),
+            'series' => $series,
+        ];
+    }
+
+    /**
+     * Port of useAccountsOverview() / the get_erp_cash_overview() RPC:
+     * current balance, today's inflow/outflow, and variance (current_balance
+     * vs. opening_balance + lifetime net of active transactions -- a drift
+     * detector, not a correction) per active account, grouped into
+     * cash/bank/mfs/recharge totals.
+     */
+    public function accountsOverview(?string $uid): array
+    {
+        $shopId = $this->shop($uid);
+        $today = BdDate::today();
+
+        $accounts = Account::where('shop_id', $shopId)->where('status', 'active')
+            ->orderBy('account_type')->orderBy('name')->get();
+
+        $enriched = $accounts->map(function (Account $a) use ($today) {
+            $todayIn = (float) $a->transactions()
+                ->where('type', 'credit')->where('status', 'active')->where('date', $today)
+                ->sum('amount');
+            $todayOut = (float) $a->transactions()
+                ->where('type', 'debit')->where('status', 'active')->where('date', $today)
+                ->sum('amount');
+
+            $lifetimeNet = (float) $a->transactions()->where('status', 'active')->get()
+                ->sum(fn ($t) => $t->type === 'credit' ? (float) $t->amount : -(float) $t->amount);
+            $expectedBalance = (float) ($a->opening_balance ?? 0) + $lifetimeNet;
+            $variance = (float) $a->current_balance - $expectedBalance;
+
+            return [
+                'id' => $a->id,
+                'name' => $a->name,
+                'account_type' => $a->account_type,
+                'current_balance' => (float) $a->current_balance,
+                'todayIn' => $todayIn,
+                'todayOut' => $todayOut,
+                'variance' => $variance,
+            ];
+        });
+
+        $sumType = fn ($type) => $enriched->where('account_type', $type)->sum('current_balance');
+        $totals = [
+            'cash' => $sumType('cash'),
+            'bank' => $sumType('bank'),
+            'mfs' => $sumType('mobile_banking'),
+            'recharge' => $sumType('mobile_recharge'),
+        ];
+        $grandVariance = $enriched->sum(fn ($a) => abs($a['variance']));
+
+        return [
+            'accounts' => $enriched->values(),
+            'totals' => $totals,
+            'grand' => array_sum($totals),
+            'hasVariance' => $grandVariance > 0.01,
+        ];
+    }
+
+    /**
+     * Port of useCustomerDueOverview(): open dues (pending/partial, on a
+     * non-cancelled sale -- cancelled-sale dues are auto-resolved and never
+     * counted, see cancel_sale's port) aggregated into an aging bucket
+     * (<=30 / <=60 / >60 days since the sale date) plus the top 5 by amount.
+     */
+    public function customerDueOverview(?string $uid): array
+    {
+        $shopId = $this->shop($uid);
+        $today = BdDate::today();
+        $todayTs = Carbon::parse($today)->startOfDay()->timestamp;
+
+        $rows = Due::where('dues.shop_id', $shopId)
+            ->whereIn('dues.status', ['pending', 'partial'])
+            ->where('dues.remaining_amount', '>', 0)
+            ->join('sales', 'sales.id', '=', 'dues.sale_id')
+            ->whereIn('sales.status', ['confirmed', 'partially_returned', 'returned'])
+            ->leftJoin('customers', 'customers.id', '=', 'dues.customer_id')
+            ->orderByDesc('dues.remaining_amount')->orderBy('dues.id')
+            ->get([
+                'dues.id', 'dues.remaining_amount', 'dues.customer_id',
+                'customers.name as customer_name', 'sales.date as sale_date',
+            ]);
+
+        $total = 0;
+        $aging = ['fresh' => 0, 'mid' => 0, 'old' => 0];
+        $enriched = $rows->map(function ($r) use (&$total, &$aging, $todayTs) {
+            $days = 0;
+            if ($r->sale_date) {
+                $days = max(0, intdiv($todayTs - Carbon::parse($r->sale_date)->startOfDay()->timestamp, 86400));
+            }
+            $amt = (float) $r->remaining_amount;
+            $total += $amt;
+            if ($days <= 30) {
+                $aging['fresh'] += $amt;
+            } elseif ($days <= 60) {
+                $aging['mid'] += $amt;
+            } else {
+                $aging['old'] += $amt;
+            }
+
+            return [
+                'id' => $r->id,
+                'customerId' => $r->customer_id,
+                'customerName' => $r->customer_name ?: '—',
+                'amount' => $amt,
+                'days' => $days,
+            ];
+        });
+
+        return [
+            'total' => $total,
+            'count' => $rows->count(),
+            'aging' => $aging,
+            'top' => $enriched->take(5)->values(),
+        ];
+    }
+
+    /**
+     * Port of useAmanatHawlatOverview(): active personal-ledger people split
+     * into "amanat" (positive balance -- they're owed/holding money for the
+     * shop) vs "hawlat" (negative balance -- the shop owes them), plus the
+     * top 5 by absolute balance.
+     */
+    public function amanatHawlatOverview(?string $uid): array
+    {
+        $shopId = $this->shop($uid);
+
+        $rows = PersonalLedgerPerson::where('shop_id', $shopId)->where('status', 'active')
+            ->get(['id', 'name', 'current_balance', 'status']);
+
+        $totalAmanat = $rows->sum(fn ($p) => max(0, (float) $p->current_balance));
+        $totalHawlat = $rows->sum(fn ($p) => max(0, -(float) $p->current_balance));
+
+        $top = $rows->filter(fn ($p) => abs((float) $p->current_balance) > 0)
+            ->sortByDesc(fn ($p) => abs((float) $p->current_balance))
+            ->take(5)->values();
+
+        return [
+            'totalAmanat' => $totalAmanat,
+            'totalHawlat' => $totalHawlat,
+            'net' => $totalAmanat - $totalHawlat,
+            'peopleCount' => $rows->count(),
+            'activeCount' => $rows->filter(fn ($p) => abs((float) $p->current_balance) > 0)->count(),
+            'top' => $top,
+        ];
+    }
+
+    /** Port of useRecentPurchases(): last 5 purchases with supplier name. */
+    public function recentPurchases(?string $uid): array
+    {
+        $shopId = $this->shop($uid);
+
+        return Purchase::where('shop_id', $shopId)
+            ->with('supplier:id,name')
+            ->orderByDesc('created_at')
+            ->limit(5)
+            ->get(['id', 'invoice_no', 'date', 'total_amount', 'due_amount', 'status', 'supplier_id'])
+            ->toArray();
+    }
+
+    private function shop(?string $uid): string
+    {
+        $shopId = Authz::currentShopId($uid);
+        if ($shopId === null) {
+            throw new AuthorizationException('No active shop context. Please select a shop first.');
+        }
+
+        return $shopId;
+    }
+}
