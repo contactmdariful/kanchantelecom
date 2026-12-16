@@ -695,3 +695,59 @@ a linked transfer (both legs reversed, both balances restored), the
 non-negative-guard rejection above, rejecting a non-cash
 `reference_type`, double-void, blank reason, and unknown transaction.
 All passing, zero regressions across the full prior suite.
+
+## post_expense / update_expense / void_expense (16 Dec 2026)
+
+Straightforward ports of the expense-tracking trio:
+
+- `post_expense`: any shop member (`has_any_role`) can log an expense;
+  inserts the `expenses` row and a matching debit `Transaction`
+  (`reference_type='expense'`) in one step.
+- `update_expense`: gated to manager-or-`accounts_staff`
+  (`Authz::isManager() || Authz::hasRole($uid, 'accounts_staff')`).
+  Two paths, both preserved exactly: same account -> the existing
+  active expense transaction is updated in place (amount/date/
+  description/note); different account -> the old transaction is
+  voided with a fixed reason and a brand new transaction is posted on
+  the new account. No manual account-balance math in either path --
+  `DerivesAccountBalance` recomputes whichever account(s) are touched.
+- `void_expense`: manager-only. Voids the expense's transaction(s) and
+  then **hard-deletes** the expense row (not soft-deleted) -- confirmed
+  this isn't a port mistake, it's exactly what the original's own
+  `DELETE FROM public.expenses WHERE id = _expense_id` does.
+
+Both `AuditLog::create()` calls explicitly pass `shop_id` even though
+the original's own `INSERT INTO audit_logs(...)` statements omit it --
+confirmed via `information_schema.columns` that `audit_logs.shop_id`
+has a Postgres column default of `current_shop_id()`, the same kind of
+platform-forced default MySQL can't carry (same category as the
+`bd_today()` gap documented elsewhere); this is the established,
+already-used-everywhere fix, not a new one.
+
+**Caught a second instance of the same test-fixture gap found during
+the return+exchange work**: an initial version of the test created
+accounts with `current_balance => 1000` but no matching
+`opening_balance` or ledger entry. The very first expense transaction
+against such an account recomputes its balance from
+`opening_balance(0) + sum(active transactions)`, discarding the
+directly-set `current_balance` entirely and (correctly) raising
+`insufficient_account_balance` once a debit pushed the ledger-derived
+value negative. Not a service bug -- `DerivesAccountBalance` is
+ledger-only by design, matching `accounts_derive_balance()` in
+Postgres exactly. Fixed by giving the test accounts their 1000 via
+`opening_balance` instead, which the recompute formula actually reads.
+
+New: `App\Services\Finance\PostExpenseService`,
+`UpdateExpenseService`, `VoidExpenseService`,
+`FinanceController@postExpense`/`updateExpense`/`voidExpense`,
+`POST /expenses`, `POST /expenses/{expense}`,
+`POST /expenses/{expense}/void`.
+
+Tested against a real MariaDB instance: posting, the manager/
+accounts_staff gate on update, same-account amount edit (old
+transaction updated in place), cross-account edit (old transaction
+voided + new one posted, both balances correct), the manager-only gate
+on void, voiding (balance restored, transaction voided, expense row
+hard-deleted, audit logs for both update and void), and the two
+not-found/validation errors. All passing, zero regressions across the
+full prior suite.

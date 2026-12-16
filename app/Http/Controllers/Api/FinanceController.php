@@ -7,8 +7,11 @@ use App\Services\Finance\ChangeDueCollectionAccountService;
 use App\Services\Finance\CollectCustomerBulkDueService;
 use App\Services\Finance\CollectSaleDueService;
 use App\Services\Finance\PostCashTransactionService;
+use App\Services\Finance\PostExpenseService;
 use App\Services\Finance\ReverseDueCollectionService;
+use App\Services\Finance\UpdateExpenseService;
 use App\Services\Finance\VoidCashTransactionService;
+use App\Services\Finance\VoidExpenseService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\Request;
 
@@ -75,6 +78,21 @@ class FinanceController extends Controller
             $transaction,
             (string) $request->input('reason', ''),
         ));
+    }
+
+    public function postExpense(Request $request, PostExpenseService $service)
+    {
+        return $this->handle(fn () => $service->run($request->user()?->id, $request->all()));
+    }
+
+    public function updateExpense(Request $request, string $expense, UpdateExpenseService $service)
+    {
+        return $this->handle(fn () => $service->run($request->user()?->id, $expense, $request->all()));
+    }
+
+    public function voidExpense(Request $request, string $expense, VoidExpenseService $service)
+    {
+        return $this->handle(fn () => $service->run($request->user()?->id, $expense, $request->input('reason')));
     }
 
     private function handle(\Closure $run)

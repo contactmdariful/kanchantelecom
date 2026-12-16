@@ -27,6 +27,10 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/cash-transactions', [FinanceController::class, 'postCashTransaction']);
     Route::post('/cash-transactions/{transaction}/void', [FinanceController::class, 'voidCashTransaction']);
 
+    Route::post('/expenses', [FinanceController::class, 'postExpense']);
+    Route::post('/expenses/{expense}', [FinanceController::class, 'updateExpense']);
+    Route::post('/expenses/{expense}/void', [FinanceController::class, 'voidExpense']);
+
     Route::post('/purchases/{purchase}/cancel', [PurchasesController::class, 'cancel']);
     Route::post('/purchases/{purchase}/edit', [PurchasesController::class, 'edit']);
 
