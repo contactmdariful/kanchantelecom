@@ -260,6 +260,64 @@ directly from the frontend by name in the current grep, but are
 plausibly invoked *by* `manage-shop-admin-lifecycle` or similar - check
 when porting that one rather than assuming they're dead code.
 
+## client.ts dual-mode shim: built and verified (2026-12-16)
+
+The frontend half of Phase 6 - previously just a reverse-engineered
+design, nothing written - is now real code, committed and pushed to
+`dokan-managment` (commit `0991c80`):
+
+- `src/integrations/supabase/laravelShim.ts` (new): a supabase-js
+  compatible object (`.from()`, `.rpc()`, `.auth.*`,
+  `.functions.invoke()`, `.channel()`/`.removeChannel()`) that talks to
+  this Laravel backend's `/api/db/query`, `/api/db/rpc/{name}`,
+  `/api/functions/{name}`, and `/api/auth/*` endpoints instead of
+  Supabase Cloud. The query builder covers every filter/order/embed/
+  count/head form actually used in this codebase (see the
+  `QueryExecutor` fixes above - this shim is what exercises them).
+  `auth` matches the *real* login path: `functions.invoke
+  ('sign-in-with-identifier')` then `setSession()` - not a plain
+  `signInWithPassword()`, since that's not what `PortalLoginForm.tsx`
+  actually calls. `channel()` is a polling fallback (6s interval) - every
+  real `.channel().on('postgres_changes', ..., cb)` usage in this app
+  just invalidates a react-query key on any event, ignoring the payload,
+  so polling is a faithful, much simpler substitute for a real
+  websocket/broadcast layer, which this port deliberately does not
+  build.
+- `src/integrations/supabase/client.ts` (edited): added a dual-mode
+  switch gated on `import.meta.env.VITE_API_BASE_URL`. Unset (the
+  current production state) -> the original real Supabase client,
+  byte-identical, nothing changes. Set -> `supabase` becomes the shim
+  above instead. This keeps the live site completely unaffected while
+  making the switch mergeable right now. Note: this file is
+  Lovable-"automatically generated" and may get silently regenerated,
+  which would just revert the switch back to Supabase-always - harmless,
+  by design, re-apply the same two-line change if it happens.
+
+Verified against the real Laravel backend running locally
+(`php artisan serve`) with a throwaway test user via a small Node
+smoke test (not committed - ad hoc, in `/tmp`): unauthenticated
+`from()`/`rpc()` correctly surface 401 as `{data:null, error}` (found +
+fixed a bug where a raw framework error body with no `error` key
+passed through unwrapped, which `if (error) throw error` callers would
+have silently treated as an empty success); full login round-trip
+(`functions.invoke('sign-in-with-identifier')` -> `setSession()` ->
+`getSession()`) returns a real session with the real user attached; an
+authenticated `from('customers').select()` returns real rows;
+`rpc('get_shop_settings')` on a shop with no settings row correctly
+returns `{data: null, error: null}` (found + fixed a second bug: `??`
+treated an intentionally-null `data` value as absent and double-wrapped
+the whole response body as `data` instead); `onAuthStateChange` fires
+`INITIAL_SESSION`; `signOut()` clears the session. Full project
+`tsc --noEmit` passes.
+
+**Not yet wired through this shim / still open:** the other 8
+ported-pending edge functions above (clean 501s through this shim, same
+as through the backend); the ~55 backlog RPCs; no real frontend *page*
+has been smoke-tested yet (only direct shim calls against raw tables/
+RPCs/functions) - that needs an actual `npm run dev` with
+`VITE_API_BASE_URL` set, clicking through login/dashboard/a POS sale/a
+report, before Phase 6 can be called done.
+
 **Scheduled jobs note:** `sms-reminder-cron` is not reachable from the
 frontend at all - it is invoked by Supabase's own pg_cron on a schedule,
 sending SMS reminders. Porting it is a "replicate a cron job on the new
