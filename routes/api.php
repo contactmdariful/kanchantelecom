@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\FinanceController;
 use App\Http\Controllers\Api\SalesController;
 use Illuminate\Support\Facades\Route;
 
@@ -14,4 +15,10 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::post('/sales/pos', [SalesController::class, 'completePosSale']);
     Route::post('/sales/{sale}/cancel', [SalesController::class, 'cancelSale']);
+    Route::post('/sales/{sale}/edit-financial', [SalesController::class, 'editSaleFinancial']);
+
+    Route::post('/sales/{sale}/collect-due', [FinanceController::class, 'collectSaleDue']);
+    Route::post('/customers/{customer}/collect-bulk-due', [FinanceController::class, 'collectCustomerBulkDue']);
+    Route::post('/due-collections/{collection}/reverse', [FinanceController::class, 'reverseDueCollection']);
+    Route::post('/due-collections/{collection}/change-account', [FinanceController::class, 'changeDueCollectionAccount']);
 });

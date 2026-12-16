@@ -244,4 +244,31 @@ class Authz
             ->where('role', 'shop_admin')
             ->exists();
     }
+
+    /**
+     * Port of is_manager(_uid uuid): super admin, OR an active
+     * shop_admin/manager in the user's current shop. Used to gate
+     * sale-editing and due-collection-account-change operations.
+     */
+    public static function isManager(?string $uid): bool
+    {
+        if (! $uid) {
+            return false;
+        }
+
+        if (self::isSuperAdmin($uid)) {
+            return true;
+        }
+
+        $shopId = self::currentShopId($uid);
+        if ($shopId === null) {
+            return false;
+        }
+
+        return UserShopRole::where('user_id', $uid)
+            ->where('shop_id', $shopId)
+            ->where('status', 'active')
+            ->whereIn('role', ['shop_admin', 'manager'])
+            ->exists();
+    }
 }

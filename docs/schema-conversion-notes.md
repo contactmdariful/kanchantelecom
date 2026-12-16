@@ -268,3 +268,99 @@ Next up: `edit_sale_financial` (two overloads), `reverse_due_collection`
 (the public wrapper around `_reverse_due_collection_ledger`, used outside
 of cancellation), `collect_sale_due`, `collect_customer_bulk_due`, then
 purchasing and returns/exchange RPCs.
+
+## Phase 3 continued: account-balance sync fix, then due-collection RPCs (17 Dec 2026)
+
+### Correctness fix: account balances must flow through one place, not be hand-updated per service
+While porting the next batch of RPCs, discovered that the original system
+keeps `accounts.current_balance` in sync via a single Postgres trigger --
+`trg_transactions_balance_sync` (AFTER INSERT/UPDATE/DELETE ON
+`transactions`, function `sync_account_balance()`) -- not by each RPC
+updating the balance itself. Every original RPC (`complete_pos_sale`
+included) only ever inserts/updates rows in `transactions`; the trigger is
+what actually adjusts the account balance, including reversing it the
+moment a transaction is voided, un-voided, moved to a different account,
+or deleted.
+
+`CompletePosSaleService` (committed earlier this session) had instead
+called `Account::increment()/decrement()` by hand after each
+`Transaction::create()`. That produced the right balance for a normal
+sale, but **`CancelSaleService`'s void step never reversed the account
+balance at all** -- cancelling a sale correctly voided the transaction row
+and restored stock, but left the account's money credited. This was a
+real bug in already-pushed code, not a hypothetical one.
+
+Fixed by porting the trigger itself, once, as
+`App\Models\Concerns\SyncsAccountBalance` (applied to the `Transaction`
+model) -- it mirrors `sync_account_balance()`'s exact impact calculation
+(`+amount` for an active credit, `-amount` for an active debit, `0`
+otherwise) on `created`, `updating`, and `deleted` events, including the
+"account changed" case. Every manual `Account::increment()/decrement()`
+call was then removed from `CompletePosSaleService` and
+`CollectSaleDueService`; no other service ever had one. Two subtleties
+the port had to get right that the original trigger doesn't have to worry
+about (Postgres resolves column defaults and NEW/OLD row state before a
+trigger ever runs; Eloquent does not):
+- `Transaction` now declares `protected $attributes = ['status' =>
+  'active']`, so a freshly-created in-memory instance already carries the
+  same default the `status` column has at the database level. Without
+  this, a `Transaction::create()` call that (correctly, matching the
+  original RPCs) never sets `status` explicitly would leave it `null` in
+  memory -- making the balance math on that insert a no-op, and worse,
+  making a *later* `$tx->update(['status' => 'voided'])` compute its "old
+  impact" from a `null` status instead of `'active'`, so the reversal
+  would also silently no-op.
+- Re-verified `complete_pos_sale` and `cancel_sale` end-to-end afterward
+  (see below) specifically asserting account balances, including that
+  cancelling a sale now correctly brings the balance back to exactly what
+  it was before the sale.
+
+### `collect_sale_due` -> `App\Services\Finance\CollectSaleDueService`
+Records a single due payment against one sale; updates `sales`/`dues`,
+inserts the `due_collections` row (explicitly setting `date` to
+`BdDate::today()`, same `bd_today()`-default gap as elsewhere), and posts
+the credit transaction.
+
+### `collect_customer_bulk_due` -> `App\Services\Finance\CollectCustomerBulkDueService`
+Applies one payment across a customer's outstanding dues oldest-first,
+then any leftover against their carried-over `opening_balance`.
+
+### `reverse_due_collection` -> `App\Services\Finance\ReverseDueCollectionService`
+The public, manager-gated (`Authz::isManager()`, port of `is_manager`) way
+to undo a single due payment outside of a full sale cancellation. Calls
+`DueCollectionReversalService` for the ledger reversal, rolls back the
+`due`/`sale` balances, and (unlike `cancel_sale`'s own reversal path)
+deletes the `due_collections` row itself.
+
+### `change_due_collection_account` -> `App\Services\Finance\ChangeDueCollectionAccountService`
+Moves a due payment from one account to another: reverses it out of the
+old account via `DueCollectionReversalService`, posts a fresh credit into
+the new one, and updates the `due_collections.account_id`.
+
+### `edit_sale_financial` -> `App\Services\Sales\EditSaleFinancialService`
+Both Postgres overloads collapse to one method (`$subtotal` defaults to
+null, matching the 8-arg overload forwarding to the 9-arg one). Edits a
+confirmed sale's subtotal/discount/customer and, if a new `paid_amount` is
+given, voids the old sale/sale_change transactions and posts a new one for
+whatever wasn't already covered by due collections.
+
+### Not yet ported
+`validate_due_collection_sale`, a Postgres trigger on `due_collections`
+that re-validates amount/sale-status/ownership/account on every direct
+insert or update to that table. Left un-ported for now because every
+current write path to `due_collections` (the two collect-* services and
+the one in `cancel_sale`/reversal flows) already performs equivalent or
+stricter checks before writing. Flagged here rather than silently skipped;
+should become a model `creating`/`updating` hook on `DueCollection` before
+any future code writes to that table through a path that doesn't already
+validate it.
+
+Verified via `php artisan tinker` against a real MariaDB instance across 7
+new scenarios, run after a `migrate:fresh`: partial due collection, an
+over-collection rejection, a full reversal (confirms balance and
+sale/due state restored exactly), a manager-only gate rejection, an
+account-to-account move (confirms both account balances end up correct),
+a financial edit that fully settles a sale, and a bulk due payment that
+spans two invoices plus the remaining opening balance. Re-ran the full
+`complete_pos_sale` and `cancel_sale` suites afterward with no
+regressions, this time also asserting account balances explicitly.
