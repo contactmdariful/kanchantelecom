@@ -2,7 +2,6 @@
 
 namespace App\Services\Sales;
 
-use App\Models\Account;
 use App\Models\Customer;
 use App\Models\Due;
 use App\Models\InventoryMovement;
@@ -124,6 +123,10 @@ class CompletePosSaleService
             $this->postPayments($sale, $shopId, $invoiceNo, $payments, $customerPaid);
 
             if ($changeAmt > 0 && $changeAcct) {
+                // Account balance is kept in sync automatically by
+                // Transaction's SyncsAccountBalance trait (port of the
+                // Postgres trg_transactions_balance_sync trigger) -- no
+                // manual balance update here.
                 Transaction::create([
                     'shop_id' => $shopId,
                     'account_id' => $changeAcct,
@@ -134,7 +137,6 @@ class CompletePosSaleService
                     'reference_id' => $sale->id,
                     'date' => $sale->date,
                 ]);
-                Account::where('id', $changeAcct)->decrement('current_balance', $changeAmt);
             }
 
             if ($due > 0) {
@@ -303,6 +305,10 @@ class CompletePosSaleService
             $acctId = $pay['account_id'];
             $desc = $pay['description'] ?? 'Sale Collection: '.$invoiceNo;
 
+            // Account balance is kept in sync automatically by Transaction's
+            // SyncsAccountBalance trait (port of the Postgres
+            // trg_transactions_balance_sync trigger) -- no manual balance
+            // update here.
             Transaction::create([
                 'shop_id' => $shopId,
                 'account_id' => $acctId,
@@ -313,7 +319,6 @@ class CompletePosSaleService
                 'reference_id' => $sale->id,
                 'date' => $sale->date,
             ]);
-            Account::where('id', $acctId)->increment('current_balance', $customerPaid);
 
             return;
         }
@@ -334,7 +339,6 @@ class CompletePosSaleService
                     'reference_id' => $sale->id,
                     'date' => $sale->date,
                 ]);
-                Account::where('id', $acctId)->increment('current_balance', $amt);
                 $sumPayments += $amt;
             }
         }

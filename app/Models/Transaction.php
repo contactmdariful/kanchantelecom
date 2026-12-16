@@ -13,6 +13,22 @@ class Transaction extends Model
     public $incrementing = false;
 
     use \App\Models\Concerns\BelongsToShop;
+    use \App\Models\Concerns\SyncsAccountBalance;
+
+    /**
+     * Mirrors the column's own MySQL default ('active'). Eloquent doesn't
+     * read a DB-applied default back into the in-memory model after
+     * insert, so without this, a Transaction::create() call that omits
+     * 'status' would leave $tx->status null in memory -- which would
+     * then make SyncsAccountBalance's created-event impact calculation,
+     * and any later update()'s getOriginal('status') comparison, see null
+     * instead of 'active'. Setting it here keeps the in-memory model
+     * consistent with the database from the moment of creation, exactly
+     * like Postgres' BEFORE-trigger-resolved NEW.status already is.
+     */
+    protected $attributes = [
+        'status' => 'active',
+    ];
 
     protected $fillable = [
         "shop_id",
