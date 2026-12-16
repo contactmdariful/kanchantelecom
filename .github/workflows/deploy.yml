@@ -51,11 +51,9 @@ jobs:
         run: echo "ts=$(date -u +%Y%m%d%H%M%S)" >> "$GITHUB_OUTPUT"
 
       - name: Package release archive
-        # IMPORTANT: appleboy/scp-action runs in its own Docker container that
-        # only mounts $GITHUB_WORKSPACE (this checkout) — NOT /tmp on the host
-        # runner. A file written to /tmp here is invisible to that container
-        # ("tar: empty archive" at upload time). So the archive must live
-        # inside the workspace.
+        # Build the archive at /tmp (outside the tree being read — writing it
+        # *inside* "." instead makes tar abort with "file changed as we read
+        # it", since the output file itself would appear mid-traversal).
         run: |
           tar \
             --exclude='.git' \
@@ -68,8 +66,14 @@ jobs:
             --exclude='storage/framework/sessions' \
             --exclude='storage/framework/views' \
             --exclude='storage/framework/testing' \
-            --exclude='release.tar.gz' \
-            -czf release.tar.gz .
+            -czf /tmp/release.tar.gz .
+
+      - name: Stage archive inside workspace for upload
+        # appleboy/scp-action (the next step) runs in its own Docker
+        # container that only mounts $GITHUB_WORKSPACE, not the host
+        # runner's /tmp — so the archive must be copied in here first.
+        # This step itself is a plain host-side `run:`, so /tmp is reachable.
+        run: cp /tmp/release.tar.gz release.tar.gz
 
       - name: Upload release archive
         uses: appleboy/scp-action@v0.1.7

@@ -15,3 +15,4 @@ auth.json
 /.vscode
 .schema_raw/
 .migrate_supabase/
+release.tar.gz
