@@ -25,6 +25,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/customers/{customer}/collect-bulk-due', [FinanceController::class, 'collectCustomerBulkDue']);
     Route::post('/due-collections/{collection}/reverse', [FinanceController::class, 'reverseDueCollection']);
     Route::post('/due-collections/{collection}/change-account', [FinanceController::class, 'changeDueCollectionAccount']);
+    Route::post('/sale-transactions/{transaction}/change-account', [FinanceController::class, 'changeSalePaymentAccount']);
 
     Route::post('/cash-transactions', [FinanceController::class, 'postCashTransaction']);
     Route::post('/cash-transactions/{transaction}/void', [FinanceController::class, 'voidCashTransaction']);

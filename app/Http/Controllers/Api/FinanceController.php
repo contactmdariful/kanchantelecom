@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Services\Finance\ChangeDueCollectionAccountService;
+use App\Services\Finance\ChangeSalePaymentAccountService;
 use App\Services\Finance\CollectCustomerBulkDueService;
 use App\Services\Finance\CollectSaleDueService;
 use App\Services\Finance\PostCashTransactionService;
@@ -61,6 +62,16 @@ class FinanceController extends Controller
         return $this->handle(fn () => $service->run(
             $request->user()?->id,
             $collection,
+            (string) $request->input('new_account_id'),
+            $request->input('reason'),
+        ));
+    }
+
+    public function changeSalePaymentAccount(Request $request, string $transaction, ChangeSalePaymentAccountService $service)
+    {
+        return $this->handle(fn () => $service->run(
+            $request->user()?->id,
+            $transaction,
             (string) $request->input('new_account_id'),
             $request->input('reason'),
         ));

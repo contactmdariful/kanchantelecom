@@ -899,3 +899,62 @@ carrying the updated amount); edit's gate inherited from void (cashier
 blocked with void's own message); and editing an already-voided
 transaction rejected. All passing, zero regressions across the full
 prior suite (eleven test files now).
+
+## change_sale_payment_account (16 Dec 2026)
+
+Ported the last remaining item from the coordinator's explicit Phase 3
+list (`collect_customer_bulk_due`, `change_due_collection_account`, and
+this one). Moves a sale/sale_change payment leg from one account to
+another -- Shop Admin / Manager only, confirmed via `pg_get_functiondef`.
+
+- Voids the old transaction (`status='voided'`, `void_reason='Moved to
+  {account}: {reason}'`), posts a fresh active one in the new account,
+  and reuses the existing `SyncsAccountBalance`/`DerivesAccountBalance`
+  trait stack to keep both account balances correct automatically --
+  no manual balance math, same as every other service in this port.
+- **Mixed-payment merge quirk, preserved exactly**: if the destination
+  account already holds an active transaction for the same
+  reference_type/reference_id/type (the sale already has a leg sitting
+  in that account), the two legs are merged into a single combined-amount
+  entry rather than left as two separate active transactions on the same
+  account -- matches the original's own comment that "the ledger allows
+  only one active sale credit per account". Tested with a two-account
+  mixed payment (900 cash / 600 mobile) moved so the cash leg lands in
+  the mobile account: confirmed both old legs voided, exactly one active
+  leg remains for the sale, and its amount is the combined 1500.
+- Only `sale`/`sale_change` reference types may be moved here (a
+  non-sale transaction, e.g. an expense payment, is rejected with the
+  original's own message naming the actual reference_type it got).
+- **`sales.payment_account_id` is only conditionally updated** -- and
+  only when it already equals the transaction's old account_id. This
+  column is never set by sale creation in the live system (confirmed via
+  `pg_proc` source search: only `edit_sale_financial`, `edit_purchase`,
+  and the quick-purchase RPCs ever write it) -- so in practice this
+  branch only matters once a sale has already gone through
+  `edit_sale_financial` (not yet ported). The test simulates that prior
+  state directly on the `sales` row rather than assuming
+  `complete_pos_sale` sets it, since it doesn't.
+- A cancelled sale's payments can't be moved (`'This invoice is
+  cancelled...'`), moving to the same account is rejected, moving to an
+  inactive account is rejected, and a non-manager is rejected with the
+  function's own message.
+
+New: `App\Services\Finance\ChangeSalePaymentAccountService`,
+`FinanceController::changeSalePaymentAccount`,
+`POST /sale-transactions/{transaction}/change-account`.
+
+Tested against a real MariaDB instance: single-leg move with correct
+balance reversal/credit, sale's `payment_account_id` sync, audit log
+shape; voided/same-account/inactive-account/non-sale/non-manager/
+cancelled-sale rejections; and the two-leg merge scenario above. All
+passing, zero regressions across the full prior suite (now twelve test
+files).
+
+This closes out every item on the coordinator's explicit Phase 3 list:
+`process_return_exchange`/`void_return_exchange`,
+`post_cash_transaction`/`void_cash_transaction`,
+`post_expense`/`void_expense`/`update_expense`,
+`inv_adjust_stock`/`inv_set_opening_stock`/`mark_item_damaged`/
+`scrap_damaged_item`, `create_`/`edit_`/`void_personal_ledger_transaction`,
+`collect_customer_bulk_due`, `change_due_collection_account`/
+`change_sale_payment_account` -- all ported, tested, and committed.
