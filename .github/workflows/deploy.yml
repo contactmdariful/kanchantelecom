@@ -73,9 +73,11 @@ jobs:
         # container that only mounts $GITHUB_WORKSPACE, not the host
         # runner's /tmp — so the archive must be copied in here first.
         # This step itself is a plain host-side `run:`, so /tmp is reachable.
-        run: cp /tmp/release.tar.gz release.tar.gz
+        run: |
+          cp /tmp/release.tar.gz release.tar.gz
+          cp deploy/release.sh release.sh
 
-      - name: Upload release archive
+      - name: Upload release archive + deploy script
         uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.SSH_HOST }}
@@ -83,11 +85,18 @@ jobs:
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
-          source: "release.tar.gz"
+          source: "release.tar.gz,release.sh"
           target: "~/deploy_incoming/"
           overwrite: true
 
       - name: Release on server
+        # IMPORTANT: this intentionally runs deploy/release.sh as an
+        # uploaded file rather than inlining its contents into `script:`.
+        # appleboy/ssh-action's inline multi-line script input did not
+        # survive this script's embedded quotes across the ssh transport
+        # (remote bash reported "syntax error near unexpected token ';'"
+        # partway through) — running an actual file sidesteps that
+        # whole class of escaping problem.
         uses: appleboy/ssh-action@v1.0.3
         env:
           RELEASE_TS: ${{ steps.ts.outputs.ts }}
@@ -103,6 +112,8 @@ jobs:
           envs: RELEASE_TS,DB_DATABASE,DB_USERNAME,DB_PASSWORD
           script_stop: true
           script: |
+            chmod +x "$HOME/deploy_incoming/release.sh"
+            "$HOME/deploy_incoming/release.sh"
             set -euo pipefail
 
             # --- Layout -----------------------------------------------------

@@ -16,3 +16,4 @@ auth.json
 .schema_raw/
 .migrate_supabase/
 release.tar.gz
+release.sh
