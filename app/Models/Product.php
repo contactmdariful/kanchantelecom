@@ -1,0 +1,105 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+
+class Product extends Model
+{
+    use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    protected $table = "products";
+    public $timestamps = false;
+    protected $keyType = "string";
+    public $incrementing = false;
+
+    // TODO(Phase 2): apply a global scope here that filters by the authenticated user's active shop_id,
+    // replacing Postgres RLS. See docs for the shop-isolation design once Phase 2 lands.
+
+    protected $fillable = [
+        "shop_id",
+        "name",
+        "category_id",
+        "brand_id",
+        "model",
+        "sku",
+        "barcode",
+        "product_type",
+        "track_type",
+        "purchase_price",
+        "selling_price",
+        "offer_price",
+        "warranty_type",
+        "warranty_duration_months",
+        "low_stock_limit",
+        "status",
+        "barcode_mode",
+        "dual_imei",
+        "sim_type",
+        "created_at",
+        "product_code",
+        "short_name",
+        "description",
+        "qr_code",
+        "unit_id",
+        "cost_price",
+        "msrp",
+        "min_selling_price",
+        "tax_class",
+        "vat_rate",
+        "tax_mode",
+        "track_stock",
+        "allow_negative_stock",
+        "reorder_level",
+        "tracking_mode",
+        "warranty_enabled",
+        "warranty_duration",
+        "warranty_unit",
+        "product_kind",
+        "tags",
+        "updated_at",
+        "has_expiry",
+        "expiry_alert_days",
+        "supplier_return_window_days",
+        "item_code",
+        "use_manufacturer_barcode",
+        "low_stock_threshold"
+    ];
+
+    protected $casts = [
+        "purchase_price" => "decimal:2",
+        "selling_price" => "decimal:2",
+        "offer_price" => "decimal:2",
+        "dual_imei" => "boolean",
+        "created_at" => "datetime",
+        "cost_price" => "decimal:2",
+        "min_selling_price" => "decimal:2",
+        "vat_rate" => "decimal:2",
+        "track_stock" => "boolean",
+        "allow_negative_stock" => "boolean",
+        "warranty_enabled" => "boolean",
+        "tags" => "array",
+        "updated_at" => "datetime",
+        "has_expiry" => "boolean",
+        "use_manufacturer_barcode" => "boolean"
+    ];
+
+    public function brand()
+    {
+        return $this->belongsTo(Brand::class, "brand_id");
+    }
+
+    public function category()
+    {
+        return $this->belongsTo(Category::class, "category_id");
+    }
+
+    public function shop()
+    {
+        return $this->belongsTo(Shop::class, "shop_id");
+    }
+
+    public function unit()
+    {
+        return $this->belongsTo(UnitOfMeasure::class, "unit_id");
+    }
+}
