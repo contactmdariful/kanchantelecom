@@ -364,3 +364,135 @@ a financial edit that fully settles a sale, and a bulk due payment that
 spans two invoices plus the remaining opening balance. Re-ran the full
 `complete_pos_sale` and `cancel_sale` suites afterward with no
 regressions, this time also asserting account balances explicitly.
+
+## Account balance: the real source of truth, and a false alarm resolved (16 Dec 2026)
+
+While researching `cancel_purchase`/`edit_purchase` for porting, found that
+those two functions (and `create_quick_purchase`, `post_return_settlement`,
+`complete_pos_sale`) each do **both**: an INSERT/UPDATE/DELETE on
+`transactions` (which fires `trg_transactions_balance_sync` ->
+`sync_account_balance()`, the trigger ported earlier as
+`SyncsAccountBalance`) **and** a direct
+`UPDATE accounts SET current_balance = current_balance ± X`. At first this
+looked exactly like the bug already found and fixed once in this same
+session (`CompletePosSaleService` manually calling `Account::increment()`
+on top of a trigger that would also apply it) -- i.e. a live, continuous
+double-counting-or-cancellation bug in production, on every sale,
+purchase, and purchase cancellation.
+
+It is not a bug. Live (read-only) inspection of `accounts` found a third
+trigger layer sitting on the `accounts` table itself that neither earlier
+investigation had surfaced:
+
+- `trg_accounts_derive_balance` (BEFORE UPDATE OF `current_balance`,
+  `opening_balance` -> `accounts_derive_balance()`): ignores whatever value
+  is being written and recomputes `NEW.current_balance :=
+  opening_balance + SUM(active transactions)` from the ledger, every
+  single time `accounts` is updated, by anything, for any reason. This
+  makes `current_balance` fully idempotent: it does not matter how many
+  times, or by what delta, something tries to update it -- the stored
+  value always ends up exactly the ledger truth.
+- `trg_accounts_non_negative_balance` (BEFORE UPDATE OF `current_balance`
+  -> `enforce_non_negative_account_balance()`): fires after the recompute
+  above, and raises `insufficient_account_balance: account "X" has only
+  Y available, needs Z` if the (correct, recomputed) balance would go
+  negative and lower than it was -- unless an admin override GUC
+  (`app.allow_negative_balance = 'on'`) is set, used only for
+  corrections/migrations.
+- `trg_accounts_log_balance_change` (AFTER UPDATE OF `current_balance` ->
+  `log_account_balance_change()`): writes an `audit_logs` row
+  (`action = 'balance_change'`) with before/after/amount/direction
+  whenever `current_balance` actually changed.
+
+Confirmed empirically against live production data (read-only: a plain
+`SELECT`, no writes) across the top 10 accounts by transaction count
+(the busiest, `Cash`, has 4,251 transactions): `accounts.current_balance`
+exactly equals `opening_balance + SUM(active transactions)` for every one
+of them, to the cent, with zero drift. This proves the recompute trigger
+is the system's real, continuously-exercised balance invariant, not a
+dormant or unused one -- and that the redundant manual `UPDATE` statements
+scattered across `complete_pos_sale`/`create_quick_purchase`/
+`cancel_purchase`/`edit_purchase`/`post_return_settlement` are genuinely
+harmless: each one triggers the same recompute, which lands on the exact
+same correct value regardless of what delta the statement itself
+intended. (A direct rollback-wrapped SQL test to watch this mechanically
+in real time was attempted and correctly blocked by the project's
+strictly-read-only Supabase safeguard; the live-data comparison above is
+the evidence this conclusion rests on instead.)
+
+**What this Laravel port does, and why it isn't a literal line-for-line
+copy of the trigger stack:** rather than porting three separate trigger
+layers, all three responsibilities (recompute, non-negative guard, audit
+log) are folded into one trait on the `Account` model,
+`App\Models\Concerns\DerivesAccountBalance`:
+
+- `saving`: if the account already exists, always recomputes
+  `current_balance` from the ledger (opening_balance + sum of active
+  transactions) -- unconditionally, not just when the incoming value
+  looks dirty, so it self-heals on every save regardless of cause -- then
+  raises the same `insufficient_account_balance: ...` message if that
+  recomputed value is negative and lower than before, unless
+  `Account::$allowNegativeBalance` is set (via
+  `Account::withNegativeBalanceAllowed(fn () => ...)`, the port of the
+  Postgres GUC override).
+- `saved`: writes the same `audit_logs` `balance_change` row shape
+  (`account_name`, `balance_before`, `balance_after`, `amount`,
+  `direction`) whenever the balance actually moved.
+
+`App\Models\Concerns\SyncsAccountBalance` (on `Transaction`) no longer
+computes an incremental delta itself -- it only needs to know **which**
+account(s) a transaction create/update/delete touches, load+lock that
+account, and call `$account->touchBalance()` (a thin wrapper around
+`save()`); `DerivesAccountBalance` guarantees whatever gets saved is
+correct. This was a deliberate simplification over porting the Postgres
+trigger history literally (incremental-sync trigger + later-added
+recompute-override trigger, both still present because nothing ever
+cleaned up the now-redundant incremental one) -- the end state
+(`current_balance` always exactly `opening_balance + SUM(active
+transactions)`, same negative-balance guard, same audit trail) is
+identical; only the internal mechanism is simpler.
+
+**A real bug this process did catch and fix**, found while testing the
+above: `SyncsAccountBalance`'s `created`/`deleted` event handlers were
+each opening their own `DB::transaction()` to touch the affected account.
+If the enclosing service call didn't *also* wrap the whole operation in
+its own transaction (every current service does, but nothing enforced
+it), a balance-guard rejection would roll back only the account-side
+update -- the `Transaction` row's own INSERT/DELETE, which had already
+executed as its own auto-committed statement, would be left behind as an
+orphan row with no matching balance effect. Fixed by overriding
+`save()`/`delete()` on the `Transaction` model (in `SyncsAccountBalance`)
+to wrap `parent::save()`/`parent::delete()` in `DB::transaction()`
+themselves, so the row's own write and its consequential balance
+recompute are one atomic unit by construction, regardless of whether the
+caller remembered to wrap anything. Laravel nests transactions as
+savepoints, so this is free/transparent when a service's own
+`DB::transaction()` is already open (the normal case).
+
+Also added, matching the original 1:1 and previously missing from the
+port entirely: `php artisan accounts:reconcile` (optional `--shop=`), a
+direct port of `reconcile_all_account_balances()` -- a belt-and-braces
+admin/maintenance tool that force-recomputes every account from its
+ledger. Not wired into any hot path; exists purely as the same
+defense-in-depth utility the original system has.
+
+Tested via `php artisan tinker` against a real MariaDB instance (after
+`migrate:fresh`): balance recomputes correctly from the ledger rather
+than drifting incrementally; the non-negative guard rejects an
+over-debit with the exact original message format *and* leaves no orphan
+transaction row behind (the bug above, confirmed fixed); the admin
+override allows a deliberate negative balance and resets itself
+afterward; and audit-log rows are written with the correct
+before/after/amount/direction shape. Re-ran the full `cancel_sale` (11
+assertions) and due-collection (7 scenarios) suites afterward with zero
+regressions.
+
+**Unblocks**: `cancel_purchase`, `edit_purchase`, and
+`post_return_settlement` can now be ported safely, relying solely on
+`SyncsAccountBalance`/`DerivesAccountBalance` for every balance change and
+omitting their original manual `UPDATE accounts ...` / `update_account_balance(...)`
+calls entirely (proven redundant above) -- porting those calls literally
+into this Laravel system, which has no recompute-override safety net
+*independent of* `DerivesAccountBalance` itself, would reintroduce the
+exact double-counting that was ruled out for Postgres only because of its
+extra trigger layer.

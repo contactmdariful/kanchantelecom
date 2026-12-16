@@ -13,6 +13,7 @@ class Account extends Model
     public $incrementing = false;
 
     use \App\Models\Concerns\BelongsToShop;
+    use \App\Models\Concerns\DerivesAccountBalance;
 
     protected $fillable = [
         "shop_id",
