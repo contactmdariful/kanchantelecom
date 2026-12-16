@@ -6,16 +6,21 @@ use Illuminate\Database\Eloquent\Model;
 
 class UserActiveShop extends Model
 {
-    use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    // Primary key is user_id itself (one active-shop row per user), not a
+    // generated uuid, so no HasUuids here.
     protected $table = "user_active_shop";
+    protected $primaryKey = "user_id";
     public $timestamps = false;
     protected $keyType = "string";
     public $incrementing = false;
 
-    // TODO(Phase 2): apply a global scope here that filters by the authenticated user's active shop_id,
-    // replacing Postgres RLS. See docs for the shop-isolation design once Phase 2 lands.
+    // Phase 2 note: this table is part of the authorization system itself
+    // (it is what Authz::currentShopId() reads), so it intentionally does
+    // NOT get the blanket BelongsToShop shop-isolation scope applied to
+    // ordinary business tables -- see app/Services/Authz.php.
 
     protected $fillable = [
+        "user_id",
         "shop_id",
         "updated_at"
     ];

@@ -1,0 +1,159 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\GlobalRole;
+use App\Models\Shop;
+use App\Models\UserActiveShop;
+use App\Models\UserPermission;
+use App\Models\UserShopRole;
+use Illuminate\Support\Facades\Cache;
+
+/**
+ * Faithful Laravel port of the Postgres authorization functions that used
+ * to back Supabase RLS on this project:
+ *
+ *   is_super_admin(uid)              -> Authz::isSuperAdmin($uid)
+ *   has_role(uid, role)               -> Authz::hasRole($uid, $role)
+ *   has_shop_role(uid, shop, roles[]) -> Authz::hasShopRole($uid, $shop, $roles)
+ *   is_shop_member(uid, shop)         -> Authz::isShopMember($uid, $shop)
+ *   has_permission(uid, shop, key)    -> Authz::hasPermission($uid, $shop, $key)
+ *   current_shop_id()                 -> Authz::currentShopId($uid)
+ *
+ * Every method mirrors the exact SQL logic of its Postgres counterpart
+ * (see docs/schema-conversion-notes.md for the original definitions, pulled
+ * live from the Supabase project before this port). Per-table, per-action
+ * write policies (e.g. "only shop_admin/manager may delete a sale") are
+ * intentionally NOT generalized here -- those varied table by table in the
+ * original 239 RLS policies and are ported as Laravel Policy classes
+ * per-model in Phase 3, alongside the business logic that enforces them.
+ * This service only carries the universal, table-independent primitives.
+ */
+class Authz
+{
+    public static function isSuperAdmin(?string $uid): bool
+    {
+        if (! $uid) {
+            return false;
+        }
+
+        return GlobalRole::where('user_id', $uid)->where('role', 'super_admin')->exists();
+    }
+
+    public static function hasRole(?string $uid, string $role): bool
+    {
+        if (! $uid) {
+            return false;
+        }
+
+        if (GlobalRole::where('user_id', $uid)->where('role', $role)->exists()) {
+            return true;
+        }
+
+        return UserShopRole::where('user_id', $uid)
+            ->where('role', $role)
+            ->where('status', 'active')
+            ->exists();
+    }
+
+    /**
+     * @param  string[]  $roles
+     */
+    public static function hasShopRole(?string $uid, ?string $shopId, array $roles): bool
+    {
+        if (! $uid || ! $shopId) {
+            return false;
+        }
+
+        return UserShopRole::where('user_id', $uid)
+            ->where('shop_id', $shopId)
+            ->where('status', 'active')
+            ->whereIn('role', $roles)
+            ->exists();
+    }
+
+    public static function isShopMember(?string $uid, ?string $shopId): bool
+    {
+        if (! $uid || ! $shopId) {
+            return false;
+        }
+
+        return UserShopRole::where('user_id', $uid)
+            ->where('shop_id', $shopId)
+            ->where('status', 'active')
+            ->exists();
+    }
+
+    public static function hasPermission(?string $uid, ?string $shopId, string $key): bool
+    {
+        if (! $uid || ! $shopId) {
+            return false;
+        }
+
+        if (self::isSuperAdmin($uid)) {
+            return true;
+        }
+
+        return UserPermission::where('user_id', $uid)
+            ->where('shop_id', $shopId)
+            ->where('permission_key', $key)
+            ->where('granted', true)
+            ->exists();
+    }
+
+    /**
+     * Resolve the user's current active shop, exactly like the Postgres
+     * current_shop_id() function: the shop stored in user_active_shop for
+     * this user, but only if they are still a member of it (or are a
+     * super admin). Returns null if there is no valid active shop, which
+     * callers (ShopScope) must treat as "no shop context" rather than
+     * "all shops".
+     */
+    public static function currentShopId(?string $uid): ?string
+    {
+        if (! $uid) {
+            return null;
+        }
+
+        $row = UserActiveShop::where('user_id', $uid)->first();
+        if (! $row) {
+            return null;
+        }
+
+        if (self::isShopMember($uid, $row->shop_id) || self::isSuperAdmin($uid)) {
+            return $row->shop_id;
+        }
+
+        return null;
+    }
+
+    /**
+     * Laravel equivalent of the set_active_shop(_shop uuid) RPC. Validates
+     * the shop exists, is active, and the user may access it, then upserts
+     * user_active_shop. Throws \RuntimeException with a message safe to
+     * surface to the API layer (controller maps these to 4xx responses).
+     */
+    public static function setActiveShop(string $uid, string $shopId): Shop
+    {
+        $shop = Shop::find($shopId);
+
+        if (! $shop) {
+            throw new \RuntimeException('Shop not found');
+        }
+
+        if ($shop->status !== 'active') {
+            throw new \RuntimeException('Shop is not active');
+        }
+
+        if (! self::isSuperAdmin($uid) && ! self::isShopMember($uid, $shopId)) {
+            throw new \RuntimeException('Access denied to this shop');
+        }
+
+        UserActiveShop::updateOrCreate(
+            ['user_id' => $uid],
+            ['shop_id' => $shopId, 'updated_at' => now()],
+        );
+
+        return $shop;
+    }
+}

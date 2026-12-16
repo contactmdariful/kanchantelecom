@@ -12,8 +12,11 @@ class UserShopRole extends Model
     protected $keyType = "string";
     public $incrementing = false;
 
-    // TODO(Phase 2): apply a global scope here that filters by the authenticated user's active shop_id,
-    // replacing Postgres RLS. See docs for the shop-isolation design once Phase 2 lands.
+    // Phase 2 note: part of the authorization system itself (read by
+    // Authz::hasRole/hasShopRole/isShopMember), and its real access rule
+    // ("a user may read their own role rows in every shop they belong to,
+    // not just the active one") is wider than the blanket current-shop
+    // scope, so it intentionally does NOT get BelongsToShop applied.
 
     protected $fillable = [
         "user_id",
