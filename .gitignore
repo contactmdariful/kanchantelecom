@@ -13,3 +13,4 @@ auth.json
 .DS_Store
 /.idea
 /.vscode
+.schema_raw/
