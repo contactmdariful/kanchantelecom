@@ -115,8 +115,9 @@ class QueryExecutor
                 'in' => $query->whereIn($col, (array) $val),
                 'is' => $val === null ? $query->whereNull($col) : $query->where($col, '=', $val),
                 'not.is' => $val === null ? $query->whereNotNull($col) : $query->where($col, '!=', $val),
+                'not.in' => $query->whereNotIn($col, (array) $val),
                 'not' => $query->where($col, '!=', $val),
-                'match' => null, // handled separately below (object of eq filters)
+                'match' => null, // decomposed into individual eq filters by client.ts before this ever runs
                 default => null,
             };
         }
@@ -209,8 +210,17 @@ class QueryExecutor
 
         foreach ($parts as $part) {
             $part = trim($part);
-            if (preg_match('/^([a-zA-Z_0-9]+)\s*\((.*)\)$/s', $part, $m)) {
-                $embeds[$m[1]] = $m[2];
+            // PostgREST embed syntax allows a join-type hint suffix on the
+            // relation name, e.g. `sales!inner(date, status)` or
+            // `accounts!left(name)`. Strip it before matching the plain
+            // relation-name regex below, and remember whether it was
+            // `!inner` so doSelect() can drop parent rows with no match
+            // (inner-join semantics) instead of silently leaving them in
+            // with a null embed, which is the default/`!left` behaviour.
+            if (preg_match('/^([a-zA-Z_0-9]+)!(inner|left)\s*\((.*)\)$/s', $part, $m)) {
+                $embeds[$m[1]] = ['select' => $m[3], 'inner' => $m[2] === 'inner'];
+            } elseif (preg_match('/^([a-zA-Z_0-9]+)\s*\((.*)\)$/s', $part, $m)) {
+                $embeds[$m[1]] = ['select' => $m[2], 'inner' => false];
             } elseif ($part !== '') {
                 $cols[] = $part;
             }
@@ -231,6 +241,13 @@ class QueryExecutor
         $count = null;
         if (($spec['count'] ?? null) === 'exact') {
             $count = (clone $query)->count();
+        }
+
+        // `.select(cols, { count: 'exact', head: true })` -- supabase-js's
+        // head mode: caller only wants the count, not any rows. Skip the
+        // row fetch/embed-resolution entirely.
+        if ($spec['head'] ?? false) {
+            return ['data' => null, 'error' => null, 'count' => $count];
         }
 
         [$cols, $embeds] = $this->parseSelect($spec['select'] ?? null);
@@ -278,11 +295,24 @@ class QueryExecutor
 
     protected function attachEmbeds(string $table, array $rows, array $embeds): array
     {
-        foreach ($embeds as $embedName => $innerSelect) {
+        // Tracks which row indexes (by spl_object-free integer position)
+        // must be dropped afterwards because a `!inner` embed had no match
+        // -- PostgREST's `relation!inner(...)` turns the embed into an
+        // actual inner join, so a parent with zero matches is excluded
+        // from the result entirely, not returned with a null/empty embed.
+        $dropIndexes = [];
+
+        foreach ($embeds as $embedName => $embedSpec) {
+            $innerSelect = $embedSpec['select'];
+            $isInner = $embedSpec['inner'];
+
             $rel = RelationResolver::resolve($table, $embedName);
             if (!$rel) {
-                foreach ($rows as &$row) {
+                foreach ($rows as $i => &$row) {
                     $row[$embedName] = null;
+                    if ($isInner) {
+                        $dropIndexes[$i] = true;
+                    }
                 }
                 continue;
             }
@@ -292,8 +322,11 @@ class QueryExecutor
             if ($rel['type'] === 'belongsTo') {
                 $ids = array_values(array_unique(array_filter(array_column($rows, $rel['localKey']))));
                 if (empty($ids)) {
-                    foreach ($rows as &$row) {
+                    foreach ($rows as $i => &$row) {
                         $row[$embedName] = null;
+                        if ($isInner) {
+                            $dropIndexes[$i] = true;
+                        }
                     }
                     continue;
                 }
@@ -305,14 +338,21 @@ class QueryExecutor
                     $r = $this->rowToArray($r);
                     $relatedById[$r[$rel['relatedKey']]] = $innerCols === ['*'] ? $r : array_intersect_key($r, array_flip($innerCols));
                 }
-                foreach ($rows as &$row) {
-                    $row[$embedName] = $relatedById[$row[$rel['localKey']] ?? null] ?? null;
+                foreach ($rows as $i => &$row) {
+                    $match = $relatedById[$row[$rel['localKey']] ?? null] ?? null;
+                    $row[$embedName] = $match;
+                    if ($isInner && $match === null) {
+                        $dropIndexes[$i] = true;
+                    }
                 }
             } else { // hasMany
                 $ids = array_values(array_unique(array_filter(array_column($rows, $rel['localKey']))));
                 if (empty($ids)) {
-                    foreach ($rows as &$row) {
+                    foreach ($rows as $i => &$row) {
                         $row[$embedName] = [];
+                        if ($isInner) {
+                            $dropIndexes[$i] = true;
+                        }
                     }
                     continue;
                 }
@@ -325,10 +365,18 @@ class QueryExecutor
                     $parentId = $r[$rel['relatedKeyOnRelated']];
                     $byParent[$parentId][] = $innerCols === ['*'] ? $r : array_intersect_key($r, array_flip($innerCols));
                 }
-                foreach ($rows as &$row) {
-                    $row[$embedName] = $byParent[$row[$rel['localKey']] ?? null] ?? [];
+                foreach ($rows as $i => &$row) {
+                    $matches = $byParent[$row[$rel['localKey']] ?? null] ?? [];
+                    $row[$embedName] = $matches;
+                    if ($isInner && empty($matches)) {
+                        $dropIndexes[$i] = true;
+                    }
                 }
             }
+        }
+
+        if (!empty($dropIndexes)) {
+            $rows = array_values(array_diff_key($rows, $dropIndexes));
         }
 
         return $rows;

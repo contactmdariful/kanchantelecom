@@ -29,6 +29,7 @@ class DbController extends Controller
             'single' => 'nullable|boolean',
             'maybeSingle' => 'nullable|boolean',
             'count' => 'nullable|string',
+            'head' => 'nullable|boolean',
             'payload' => 'nullable',
             'upsertOn' => 'nullable|array',
         ]);
