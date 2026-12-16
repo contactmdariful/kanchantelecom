@@ -135,7 +135,32 @@ round-trips with balance/state verification:
   that's correct Phase 3 business logic, not a bug)
 - `cancel_sale` — real migrated sale flipped `confirmed` → `cancelled` ✅
 
-### RPC backlog (30 of 92 distinct frontend RPC names — NOT yet ported)
+### RPC backlog (28 of 92 distinct frontend RPC names — NOT yet ported)
+
+Session update (2026-12-16, later still): ported and live-tested
+`audit_imei_integrity` and `search_imei_diagnostics` (64 of 92 now
+wired). New service: `app/Services/Audit/ImeiIntegrityAuditService.php`.
+`audit_imei_integrity` scans every stock_item in the caller's active
+shop against a fixed set of 13 integrity rules (duplicate IMEIs,
+missing/dangling/archived variant links, IMEI format issues,
+status/sale-link inconsistencies) and suggests an action per broken
+row; `search_imei_diagnostics` runs that same audit and returns the
+rows (with live product/variant/purchase/sale joins) matching one
+normalized IMEI. Both gated to `Authz::isManager()`.
+
+Verified against real data for the Mobile Dokan Shop: `total_stock_items`
+(1500) matched the real count exactly; of 132 real rows flagged
+broken, 130 were `status_sold_but_no_sale_id` - independently
+confirmed via a direct SQL count of `stock_items` with
+`status='sold' AND sale_id IS NULL`, which also returned exactly 130 -
+plus one real `status_in_stock_but_has_active_sale` and one real
+`status_sold_but_sale_cancelled`. Note: this real dataset has no
+stock actually tracked by IMEI (`imei1`/`imei2` are `NULL` on every
+row, even for the one product configured with `track_type='imei'`),
+so `search_imei_diagnostics`' matching logic itself could only be
+exercised against a non-matching real IMEI (correctly empty) rather
+than a genuine hit - documented honestly rather than claimed as fully
+verified. Authorization correctly denied for a non-manager user.
 
 Session update (2026-12-16, later still): ported and live-tested
 `get_account_period_summary` (62 of 92 now wired). New service:
@@ -363,7 +388,7 @@ crash, so it's obvious in QA exactly what's missing:
 
 ```
 accounts_fresh_start,
-audit_account_reconciliation, audit_imei_integrity, audit_invoice_integrity,
+audit_account_reconciliation, audit_invoice_integrity,
 create_first_shop, create_quick_purchase, edit_cash_transaction,
 export_stock_movements,
 get_cash_account_reconciliation,
@@ -374,7 +399,7 @@ pur_cancel_return, pur_post_product_return,
 pur_post_return, repair_imei_integrity,
 repair_variant_colors_for_product, resolve_drift_alert,
 scan_inventory_drift,
-search_imei_diagnostics, stock_reconciliation_report, unlock_daily_closing,
+stock_reconciliation_report, unlock_daily_closing,
 update_account_balance, update_customer_financials,
 update_purchase_metadata, update_quick_purchase, update_supplier_financials
 ```

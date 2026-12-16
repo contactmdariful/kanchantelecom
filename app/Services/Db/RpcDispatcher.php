@@ -265,6 +265,9 @@ class RpcDispatcher
                 ),
                 'get_expiry_monitor_summary' => app(\App\Services\Inventory\ExpiryMonitorService::class)->summary($uid, $args['_shop_id'] ?? $args['shop_id']),
 
+                'audit_imei_integrity' => app(\App\Services\Audit\ImeiIntegrityAuditService::class)->audit($uid),
+                'search_imei_diagnostics' => app(\App\Services\Audit\ImeiIntegrityAuditService::class)->searchImei($uid, $args['_imei'] ?? $args['imei'] ?? null),
+
                 'get_account_period_summary' => app(\App\Services\Reports\AccountPeriodSummaryService::class)->run(
                     $uid,
                     $args['_account_id'] ?? $args['account_id'] ?? null,
