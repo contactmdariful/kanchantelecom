@@ -562,3 +562,82 @@ verified); and the two up-front validation errors (`no return items`,
 `unauthenticated`). All passing, zero regressions in the five earlier
 suites (`cancel_sale`, due-collection services, balance-guard,
 `cancel_purchase`, `edit_purchase`) after `migrate:fresh`.
+
+## void_return_exchange: pre-existing production defect, ported against real schema (16 Dec 2026)
+
+`void_return_exchange(_return_id uuid, _reason text)` is wired up live in
+the frontend (`ReturnDetailsSheet.tsx` -- a "void return" button), so the
+intent is real and in active use. But the function as it exists in
+Postgres right now has **two independent bugs** that would make every
+call to it fail, confirmed by direct inspection rather than assumption:
+
+1. Its step 3 (`UPDATE public.transactions SET is_voided = true, ...
+   WHERE related_module = 'return' AND related_id = _return_id`)
+   references four columns that do not exist on `transactions` at all:
+   `is_voided`, `related_module`, `related_id`, `updated_at`. Confirmed
+   via `information_schema.columns` -- the real columns for this purpose
+   are `status`/`void_reason`/`voided_by`/`voided_at` and
+   `reference_type`/`reference_id`, the same ones every other
+   voiding/cancellation RPC in this system actually uses.
+2. Its inventory-reversal step passes `txn_type => 'inventory_correction'`
+   to `inv_record_movement`, which is not a valid value of the
+   `inventory_txn_type` enum in Postgres either (confirmed via
+   `pg_enum`) -- the real values are `opening_stock`/`purchase`/
+   `purchase_return`/`sale`/`sales_return`/`stock_adjustment`/`damage`/
+   `manual_correction`/`transfer_in`/`transfer_out`.
+3. (Also calls `public.log_audit(...)`, which does not exist as a
+   function at all -- confirmed via `pg_proc`.)
+
+Any one of these three would throw a Postgres error on every real
+invocation. This is a genuine pre-existing production defect, unrelated
+to this migration -- flagging prominently rather than quietly
+replicating it.
+
+**Decision**: ported the function's clear *intent* (reverse a processed
+return/exchange: restock-then-flip-to-sold the returned items, reverse
+the exchange sale via the existing `cancel_sale` port, void the
+settlement transactions, reopen any dues/due_collections the return had
+resolved, and soft-delete the return) against the system's actual
+current schema, as `App\Services\Returns\VoidReturnExchangeService` (+
+`ReturnsController@voidReturnExchange`, `POST /returns/{returnId}/void`):
+
+- Transaction voiding uses the real `status`/`void_reason`/`voided_by`/
+  `voided_at` columns and `reference_type='return'` (the same
+  `reference_type` `ProcessReturnExchangeService` posts settlement
+  payments under), voided one model instance at a time (not a bulk
+  query-builder update) so `SyncsAccountBalance` recomputes the
+  account's balance automatically -- same established pattern as
+  `CancelSaleService`.
+- Inventory reversal uses `txn_type='manual_correction'` (the closest
+  valid enum value to the original's invalid literal) with
+  `quantity_out = item.quantity` (reversing the restock-in that
+  `process_return_exchange` posted).
+- Audit logging uses the real `AuditLog` model in place of the missing
+  `log_audit()`.
+- Due/due_collection reversal keys off the exact note text
+  `ProcessReturnExchangeService` writes ("Resolved by Return
+  {returnId} against Invoice ..."), which is always keyed by the raw
+  return UUID in this system right now since `business_return_no` is
+  never populated (`trg_returns_generate_number` not yet ported -- same
+  known gap noted under `process_return_exchange` above) -- this
+  mirrors the original's own `note LIKE 'Resolved by Return '||id||'%'`
+  matching strategy exactly, just keyed reliably rather than by a
+  column that would currently always be null anyway.
+- Preserved one notable original quirk as-is rather than "fixing" it:
+  the function restocks/flips every return item back to `sold`
+  unconditionally, without re-checking each item's original return
+  `condition` (so a `damaged`/`scrap` item is also flipped to `sold` on
+  void, same as a `good` one) -- and it does **not** restore the sale's
+  `total_amount` (only `due_amount`/`paid_amount`/`status`), exactly
+  matching the original SQL's own `UPDATE sales SET ...` column list.
+
+Tested end-to-end against a real MariaDB instance: void a refund return
+(stock flipped back to sold, account balance restored by voiding the
+refund transaction, due reopened with its remaining_amount restored,
+sale status/due_amount/paid_amount restored, return marked
+is_deleted/cancelled, audit log written); cashier blocked (manager/
+shop_admin/super_admin only, matching the original's permission check);
+double-void rejected; voiding an unknown return rejected. All passing,
+zero regressions across the full existing suite (`cancel_sale`,
+due-collection services, balance-guard, `cancel_purchase`,
+`edit_purchase`, `process_return_exchange`) after `migrate:fresh`.

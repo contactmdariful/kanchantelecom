@@ -28,4 +28,5 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/purchases/{purchase}/edit', [PurchasesController::class, 'edit']);
 
     Route::post('/returns/process', [ReturnsController::class, 'processReturnExchange']);
+    Route::post('/returns/{returnId}/void', [ReturnsController::class, 'voidReturnExchange']);
 });
