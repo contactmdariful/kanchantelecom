@@ -1,0 +1,260 @@
+# Phase 6: Frontend API Rewiring (Supabase Compatibility Shim)
+
+## The problem
+
+The React/TypeScript frontend (`contactmdariful/dokan-managment`) talks to
+Supabase directly from ~104 files, via the `supabase` client exported by
+`src/integrations/supabase/client.ts`:
+
+- 163 files import `supabase` from `@/integrations/supabase`
+- 132 `.from(table)` query-builder chains (`.select/.insert/.update/.upsert
+  /.delete/.eq/.neq/.gt/.gte/.lt/.lte/.in/.is/.not/.like/.ilike/.match/.or
+  /.order/.limit/.range/.single/.maybeSingle`), including embedded
+  relational selects like `.select('*, accounts(name)')`
+- 109 `.rpc(name, args)` calls, 92 distinct RPC names
+- Auth: `getSession/getUser/onAuthStateChange/resetPasswordForEmail/
+  setSession/signInWithPassword/signOut/updateUser` across 21 files
+- Realtime: `supabase.channel()` / `postgres_changes` in 3 files
+  (`useDriftAlerts.ts`, `useBusinessRealtime.ts`, `useInventoryRealtime.ts`)
+
+The project's standing constraint is that **nothing may change or be
+missing** in behavior. Rewriting all ~163 call sites to a new API shape
+would be the riskiest possible way to satisfy that constraint — every
+file would need to be re-reviewed for subtle behavioral drift.
+
+## The approach: one centralized compatibility shim
+
+Instead, this phase replaces **one file** — `src/integrations/supabase/
+client.ts` — with a drop-in object that implements the same
+`supabase-js` method surface the other 163 files already call, but
+routes every call to the new Laravel backend instead of Supabase Cloud.
+No other frontend file changes.
+
+```
+frontend (163 files, unchanged)
+   │  supabase.from('table').select(...).eq(...)...
+   │  supabase.rpc('name', args)
+   │  supabase.auth.*
+   │  supabase.channel(...)
+   ▼
+client.ts  (NEW — the only file that changes)
+   │  translates the chained builder calls into one JSON spec
+   ▼
+POST /api/db/query          (generic .from() query engine)
+POST /api/db/rpc/{function} (named RPC dispatch)
+POST /api/auth/*            (already built, Phase 2)
+```
+
+## What's built and tested (this session)
+
+### `POST /api/db/query` — generic query engine
+
+Backed by `app/Services/Db/QueryExecutor.php`, `TableModelMap.php`,
+`RelationResolver.php`, routed through `app/Http/Controllers/Api/
+DbController.php`.
+
+Request shape:
+```json
+{
+  "table": "accounts",
+  "action": "select | insert | update | upsert | delete",
+  "select": "id, name, customers(name, phone)",
+  "filters": [{"col": "status", "op": "eq", "value": "active"}],
+  "or": "col.op.value,col.op.value",
+  "order": [{"col": "name", "ascending": true}],
+  "limit": 10, "offset": 0, "range": [0, 9],
+  "single": false, "maybeSingle": false,
+  "count": "exact",
+  "payload": { ... },
+  "upsertOn": ["id"]
+}
+```
+Response shape always mirrors supabase-js: `{data, error, count}`.
+
+**Tested live against a local MySQL copy of real production data**
+(migrated via the Phase 5 command):
+- plain `select` with `order`/`limit` ✅
+- filter (`eq`) ✅
+- `count: 'exact'` ✅
+- `maybeSingle` ✅
+- **embedded `belongsTo` select** (`sales.select('id, customer_id,
+  customers(name, phone)')`) — resolved dynamically from the FK
+  constraint dump, no Eloquent relation methods needed ✅
+- **embedded `hasMany` select** (`sales.select('id, sale_items(id,
+  quantity, total)')`) — same dynamic FK resolution ✅
+- `insert` with `.select()` (returning) — correctly auto-filled
+  `shop_id` via the existing `BelongsToShop` trait ✅
+- `update` with `.select()` (returning) ✅
+- `delete` with `.select()` (returning) ✅
+
+**Bug found and fixed in this session:** every code path that turned a
+fetched Eloquent model into a plain row used a raw `(array) $model`
+cast. That exposes Eloquent's internal, null-byte-prefixed private
+properties (`\0*\0attributes`, `\0*\0original`, `\0*\0casts`, ...)
+instead of the actual column values — every single `select` response
+was unusable before this fix. Replaced with a `rowToArray()`/
+`rowsToArray()` helper that calls `$model->toArray()` for real models
+and only falls back to `(array)` for plain `stdClass` rows from
+`DB::table()`. Verified fixed by re-running every test above.
+
+### `POST /api/db/rpc/{function}` — named RPC dispatch
+
+Backed by `app/Services/Db/RpcDispatcher.php`. Routes an exact RPC name
+to the already-built Phase 3/4 Eloquent service, tolerating both
+Postgres's underscore-prefixed arg names (`_sale_id`) and plain ones
+(`sale_id`).
+
+**Bug found and fixed in this session:** the dispatcher originally
+built every service with `new XService(...)`. Several services declare
+constructor-injected dependencies (`InvAdjustStockService` needs an
+`InventoryService`; `CancelSaleService` needs `InventoryService` +
+`DueCollectionReversalService`; `VoidReturnExchangeService` needs both
+of those *and* `CancelSaleService`; etc.) — `new XService` with no args
+threw `ArgumentCountError` immediately for any of those. Fixed by
+switching every dispatch line to `app(XService::class)` so Laravel's
+container resolves the full dependency graph. Verified by resolving
+all 7 multi-dependency services through the container directly, and by
+live end-to-end testing of two of them (`inv_adjust_stock`, `cancel_sale`).
+
+**Live-tested against real migrated data**, including full business
+round-trips with balance/state verification:
+- `has_role` (true/false against real `user_shop_roles` row) ✅
+- `set_active_shop` ✅
+- unmapped RPC name → clean `501 NOT_IMPLEMENTED` (not a crash) ✅
+- `get_account_opening_balance`, `get_account_daily_summary` ✅
+- `get_erp_sales_report`, `get_sale_items_with_cogs` (real sales/COGS data) ✅
+- `post_cash_transaction` → `void_cash_transaction`: balance moved on
+  post, reverted to pre-post state on void, transaction `status`
+  flipped to `voided` ✅
+- `post_expense` → `void_expense`: balance debited on post, restored on
+  void, expense row hard-deleted on void (matches the original's bare
+  `DELETE`) ✅
+- `inv_adjust_stock` (increase, reason=correction) — ledger movement +
+  adjustment row created ✅ (also exercised the real
+  `insufficient_account_balance` guard rejecting an underfunded attempt —
+  that's correct Phase 3 business logic, not a bug)
+- `cancel_sale` — real migrated sale flipped `confirmed` → `cancelled` ✅
+
+### RPC backlog (62 of 92 distinct frontend RPC names — NOT yet ported)
+
+Calling any of these returns a clean `{"error": {"code":
+"NOT_IMPLEMENTED"}, "status": 501}` rather than a silent failure or
+crash, so it's obvious in QA exactly what's missing:
+
+```
+accounts_fresh_start, archive_customer, archive_product, archive_supplier,
+audit_account_reconciliation, audit_imei_integrity, audit_invoice_integrity,
+create_first_shop, create_quick_purchase, edit_cash_transaction,
+export_stock_movements, get_account_period_summary,
+get_cash_account_reconciliation, get_customer_balance,
+get_erp_cash_overview, get_erp_financial_summary, get_executive_dashboard,
+get_expiry_monitor, get_expiry_monitor_summary, get_monthly_profit_trend,
+get_organization_overview, get_organization_shop_summary,
+get_purchase_edit_lock_info, get_sale_items_for_return, get_shop_settings,
+get_supplier_balance, hard_delete_account, hard_delete_purchase,
+hard_delete_stock_item, inv_list_current_stock, inv_list_movements,
+inv_stock_valuation, list_customers_with_balance, list_organization_users,
+list_shop_products, list_shop_role_templates, list_shop_staff,
+list_suppliers_with_balance, log_access_denial, mark_password_changed,
+pur_cancel_return, pur_list_returns, pur_post_product_return,
+pur_post_return, pur_purchase_summary, pur_return_detail,
+pur_returnable_products, pur_supplier_purchases, repair_imei_integrity,
+repair_variant_colors_for_product, resolve_drift_alert, restore_customer,
+restore_product, restore_supplier, scan_inventory_drift,
+search_imei_diagnostics, stock_reconciliation_report, unlock_daily_closing,
+update_account_balance, update_customer_financials,
+update_purchase_metadata, update_quick_purchase, update_supplier_financials
+```
+
+Most of these are read-only report/admin/audit RPCs (dashboards,
+list-with-balance views, IMEI/drift audits, purchase-return family) in
+the same spirit as the ~15 reports Phase 4 already deferred. A few are
+mutating (`archive_*`/`restore_*`, `hard_delete_*`, `edit_cash_transaction`,
+`update_*_financials`) and will need the same careful "faithful port
+with balance-recompute semantics" treatment as the 30 already-ported
+RPCs — these should **not** be treated as quick wins.
+
+## What's explicitly NOT done yet (next session's work)
+
+1. **The frontend `client.ts` shim itself.** Everything above is the
+   *backend* half. Nothing in `dokan-managment` has been touched (by
+   design — it's a separate, read-only-reference repo this session).
+   The shim needs to implement, against `/api/db/query` and
+   `/api/db/rpc/{function}`:
+   - the chainable builder (`.from(table).select(...).eq(...)...` must
+     accumulate into one query spec and fire the HTTP request only
+     when awaited/`.then()`'d, matching supabase-js's thenable
+     builder pattern)
+   - `.auth.signInWithPassword/signOut/getUser/getSession/
+     onAuthStateChange/updateUser/resetPasswordForEmail/setSession`,
+     backed by the existing Sanctum `AuthController` (`/api/auth/*`,
+     built in Phase 2) — token storage needs to replicate
+     `persistSession`/`autoRefreshToken` behavior the frontend relies on
+   - `.channel()`/`postgres_changes` realtime — no Laravel websocket
+     layer exists yet; a polling-based fallback (re-`select` on an
+     interval) is the pragmatic choice for the 3 files that use it,
+     since Supabase's realtime protocol itself isn't being ported
+2. **No automated test suite** — everything above was verified with
+   manual `curl` calls against a local MySQL copy of real (migrated)
+   production data. No PHPUnit feature tests exist yet for `/api/db/*`.
+3. **Embedded-select column pruning edge case**: when a `select` string
+   names specific plain columns *and* an embed in the same call (e.g.
+   `select('id, accounts(name)')` without `*`), `QueryExecutor::doSelect()`
+   does not currently guarantee the embed's FK column is included in the
+   base fetch unless it was explicitly listed. Not yet hit in testing;
+   worth a defensive fix before relying on it broadly.
+4. **Realtime semantics are not equivalent** to Postgres's native
+   `postgres_changes` (push vs. poll) — this is a known, accepted gap,
+   not a bug to "fix" within this architecture.
+
+## How to point the frontend at this backend (for the next session)
+
+1. Build the shim at `src/integrations/supabase/client.ts` per the
+   "NOT done yet" section above. Keep the exported name `supabase` and
+   the same method surface so no other file needs a single-character
+   change.
+2. Add a frontend env var for the API base URL (e.g.
+   `VITE_API_BASE_URL`), defaulting to this Laravel app's `/api` root
+   — `http://127.0.0.1:8765/api` for local testing against `php
+   artisan serve`, or `https://dokan.kanchantelecom.com/api` once
+   deployed (Phase 7).
+3. For local end-to-end testing before touching the real frontend repo:
+   - `service mariadb start` (or `mysqld`), `pg_ctlcluster 16 main
+     start` if also testing the migration command
+   - `php artisan serve --host=127.0.0.1 --port=8765` from
+     `kanchantelecom/`
+   - Confirm `ktms_test` (local MySQL) has data via Phase 5's
+     `migrate:from-supabase` command (see `docs/data-migration-guide.md`)
+   - Mint a Sanctum token for a real migrated user via `php artisan
+     tinker` (`App\Models\User::first()->createToken('test')
+     ->plainTextToken`) to smoke-test `/api/db/query` and `/api/db/rpc/
+     {function}` directly with `curl` before wiring the real frontend
+     to it — this is exactly how this session's testing was done, and
+     is faster than booting the full Vite dev server for each check.
+4. Once the shim is built, run the actual `dokan-managment` dev server
+   against this backend and exercise real pages (login, dashboard,
+   POS sale, a report) before assuming parity — this session validated
+   the API layer in isolation, not the React app consuming it.
+
+## Why this design over rewriting all 163 files
+
+- **Satisfies "nothing may change"** at the strongest level: the
+  frontend's business logic, component structure, and call sites are
+  byte-identical to the Supabase version. Only the transport underneath
+  `supabase.from()/.rpc()` changes.
+- **Embedded selects work without 83 sets of Eloquent relation
+  methods.** `RelationResolver` resolves `belongsTo`/`hasMany` purely
+  from the cached FK constraint dump (`.schema_raw/constraints.txt`,
+  204 FK lines) at request time, so no model needs hand-written
+  `hasMany()`/`belongsTo()` definitions to support `.select('*,
+  related(...)')` — the exact pattern the frontend already uses.
+- **Shop isolation carries over for free.** Every generic query goes
+  through `TableModelMap` to the table's real Eloquent model when one
+  exists, so the existing `ShopScope` global scope and `BelongsToShop`
+  auto-fill-on-create apply automatically — exactly like the original
+  Postgres RLS did, with zero new authorization code in the generic
+  query layer itself.
+- **The ~62-RPC gap is explicit, not silent.** A `501
+  NOT_IMPLEMENTED` is immediately visible in the browser network tab
+  and in server logs, unlike a query that silently returns wrong or
+  empty data.
