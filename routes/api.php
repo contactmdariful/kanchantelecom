@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\FinanceController;
 use App\Http\Controllers\Api\InventoryController;
 use App\Http\Controllers\Api\PersonalLedgerController;
 use App\Http\Controllers\Api\PurchasesController;
+use App\Http\Controllers\Api\ReportsController;
 use App\Http\Controllers\Api\ReturnsController;
 use App\Http\Controllers\Api\SalesController;
 use Illuminate\Support\Facades\Route;
@@ -48,4 +49,21 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::post('/returns/process', [ReturnsController::class, 'processReturnExchange']);
     Route::post('/returns/{returnId}/void', [ReturnsController::class, 'voidReturnExchange']);
+
+    // Phase 4: reports/dashboard (read-only)
+    Route::get('/reports/dashboard/sales', [ReportsController::class, 'dashboardSales']);
+    Route::get('/reports/dashboard/accounts', [ReportsController::class, 'dashboardAccounts']);
+    Route::get('/reports/dashboard/customer-dues', [ReportsController::class, 'dashboardCustomerDues']);
+    Route::get('/reports/dashboard/amanat-hawlat', [ReportsController::class, 'dashboardAmanatHawlat']);
+    Route::get('/reports/dashboard/recent-purchases', [ReportsController::class, 'dashboardRecentPurchases']);
+
+    Route::get('/reports/sales-summary', [ReportsController::class, 'salesSummary']);
+
+    Route::get('/reports/profit-summary/sales', [ReportsController::class, 'profitSales']);
+    Route::get('/reports/profit-summary/sale-items-cogs', [ReportsController::class, 'profitSaleItemsWithCogs']);
+
+    Route::get('/reports/accounts/{account}/opening-balance', [ReportsController::class, 'accountOpeningBalance']);
+    Route::get('/reports/accounts/{account}/daily-summary', [ReportsController::class, 'accountDailySummary']);
+
+    Route::get('/reports/due-aging', [ReportsController::class, 'dueAging']);
 });

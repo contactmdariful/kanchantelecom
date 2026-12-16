@@ -958,3 +958,99 @@ This closes out every item on the coordinator's explicit Phase 3 list:
 `scrap_damaged_item`, `create_`/`edit_`/`void_personal_ledger_transaction`,
 `collect_customer_bulk_due`, `change_due_collection_account`/
 `change_sale_payment_account` -- all ported, tested, and committed.
+
+## Phase 4: Reports/dashboard API endpoints
+
+Read-only reporting layer, ported from the frontend's direct Supabase
+reads (`useDashboardOverview.ts`, `ProfitSummaryReport.tsx`) and RPCs
+(`get_erp_cash_overview`, `get_erp_sales_report`,
+`get_sale_items_with_cogs`, `get_account_daily_summary`,
+`get_account_opening_balance`). Priority order given by the
+coordinator, all five implemented this phase:
+
+1. **Dashboard overview** -- `App\Services\Reports\DashboardOverviewService`,
+   five methods mirroring the frontend's five separately-queried hooks
+   (`salesOverview`, `accountsOverview`, `customerDueOverview`,
+   `amanatHawlatOverview`, `recentPurchases`) rather than one combined
+   call, so Phase 6 rewiring maps 1:1 onto the existing React Query hooks.
+   `salesOverview`'s week boundary is BD-week (Sunday start), matching
+   `startOfWeekBD()` in the original frontend util.
+2. **Sales summary report** -- `SalesSummaryReportService`, port of
+   `get_erp_sales_report`. The original built its filter/sort clause by
+   string concatenation (safe there only because every value went through
+   `format(%L)`/`USING` binding); this port uses Eloquent's query builder
+   instead, which is both simpler and inherently injection-safe, so no
+   equivalent string-building was carried over. Unknown `sort_by`/`sort_dir`
+   silently falls back to `date desc`, matching the original's forgiving
+   behavior rather than erroring.
+3. **Profit summary report** -- `ProfitSummaryReportService`. The React
+   page (`ProfitSummaryReport.tsx`) does its own client-side aggregation
+   in `src/lib/profitAggregation.ts`; it only needs two raw data sources
+   (plain `sales` rows, and `get_sale_items_with_cogs` rows), so only
+   those two raw endpoints are ported -- the aggregation math itself stays
+   in the frontend and does not need a Phase 6 change beyond pointing it
+   at the new endpoints. `cost_status`/`unit_cost`/`profit_amount` are
+   read as already-populated columns (set by `CompletePosSaleService` at
+   sale time), not recomputed -- matches the original RPC, which is a
+   join, not a recalculation.
+4. **Account statement** -- `AccountStatementService`, port of
+   `get_account_daily_summary` + `get_account_opening_balance`. Preserves
+   the original's "snapshot-preferring" opening-balance strategy exactly:
+   prefers the most recent `daily_closings.closing_balance` strictly
+   before the target date when one exists, falls back to
+   `account.opening_balance` + a full ledger replay otherwise. Preserves
+   the original's 1100-day range cap as a hard `RuntimeException` (422)
+   rather than silently truncating the range, since a silently-shortened
+   statement that looks complete is more dangerous than a clear error.
+5. **Due aging report** -- `DueAgingReportService`, the full-listing
+   counterpart to `customerDueOverview`'s top-5 dashboard widget. Same
+   eligibility rule throughout the app: `status in (pending, partial)`,
+   `remaining_amount > 0`, sale not cancelled. Cancelled-sale dues never
+   need an extra filter here because `cancel_sale`'s port (Phase 3)
+   already auto-resolves and zeroes them out at cancellation time.
+
+New files: `app/Services/Reports/{DashboardOverviewService,
+SalesSummaryReportService, ProfitSummaryReportService,
+AccountStatementService, DueAgingReportService}.php`,
+`app/Http/Controllers/Api/ReportsController.php`, 13 new `GET` routes
+under `/reports/*` in `routes/api.php`. Also added
+`Account::transactions()` (a `hasMany` to `Transaction`) -- the model
+had no such relation yet; every prior phase queried `Transaction`
+directly by `account_id` instead, but the dashboard's per-account
+today-in/today-out/variance calculation reads more clearly through
+the relation, so it was added as a small, purely-additive model change.
+
+Tested against a real MySQL instance (not sqlite): fresh
+`migrate:fresh` (all 85 migrations clean), then a seed script covering
+two sales (one cash, one due) with sale items carrying COGS/profit
+columns, two accounts with a real credit/debit transaction each, a
+customer due, two personal-ledger people (one positive/"amanat", one
+negative/"hawlat" balance), a purchase, and a prior day's
+`daily_closings` snapshot. All thirteen service methods were called
+directly (not just route-matched) and produced correct, hand-verified
+numbers, including the account-balance auto-sync trait (`today_in`
+credit correctly flowed into `accounts.current_balance` via the
+existing `SyncsAccountBalance` trait with zero variance detected) and
+the opening-balance snapshot-preferring fallback (cash account's
+opening-for-today correctly came from the seeded `daily_closings`
+row's `closing_balance` rather than a full ledger replay).
+
+**Explicitly left undone / lower priority** (per the coordinator's
+instruction that these may wait for a later pass): Stock Valuation,
+Daily Closing Report (list view -- the `daily_closings` table itself is
+already fully modeled and migrated, just has no report endpoint yet),
+Expense Report, Cash Flow Report, Transactions Report, Account-Wise
+Report, Account Reconciliation Report, Customers Report, Customer
+Ledger, Supplier Ledger, Supplier Items Report, Installment Overdue
+Report, Dead Stock Report, Brand Stock Report, IMEI Report, Warranty
+Report, Damage Report, Staff Performance Report, Stock Reconciliation
+Report, Purchase Summary Report. None of these block Phase 5/6/7/8;
+they are additional read-only endpoints that can be added incrementally
+without touching anything built so far.
+
+**Product/business decision, not technical**: none identified this
+phase -- all five priority reports map cleanly onto existing ported
+business logic and schema with no ambiguous judgment calls beyond the
+ones already documented above (which were resolved by matching the
+original Postgres function's behavior as closely as MySQL/Eloquent
+allows).
