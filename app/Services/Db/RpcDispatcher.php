@@ -189,6 +189,10 @@ class RpcDispatcher
                 'archive_product' => app(\App\Services\Admin\ArchiveRestoreService::class)->archiveProduct($uid, $args['_id'] ?? $args['id']),
                 'restore_product' => app(\App\Services\Admin\ArchiveRestoreService::class)->restoreProduct($uid, $args['_id'] ?? $args['id']),
 
+                'list_organization_users' => app(\App\Services\Admin\StaffDirectoryService::class)->listOrganizationUsers($uid),
+                'list_shop_role_templates' => app(\App\Services\Admin\StaffDirectoryService::class)->listShopRoleTemplates($uid, $args['_shop_id'] ?? $args['shop_id']),
+                'list_shop_staff' => app(\App\Services\Admin\StaffDirectoryService::class)->listShopStaff($uid, $args['_shop_id'] ?? $args['shop_id']),
+
                 'get_erp_sales_report' => app(SalesSummaryReportService::class)->run($uid, $args),
                 'get_sale_items_with_cogs' => app(ProfitSummaryReportService::class)->saleItemsWithCogs(
                     $uid, $args['_date_from'] ?? $args['date_from'], $args['_date_to'] ?? $args['date_to'],

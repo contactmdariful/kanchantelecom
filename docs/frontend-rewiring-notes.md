@@ -135,7 +135,23 @@ round-trips with balance/state verification:
   that's correct Phase 3 business logic, not a bug)
 - `cancel_sale` — real migrated sale flipped `confirmed` → `cancelled` ✅
 
-### RPC backlog (49 of 92 distinct frontend RPC names — NOT yet ported)
+### RPC backlog (46 of 92 distinct frontend RPC names — NOT yet ported)
+
+Session update (2026-12-16, later still): ported and live-tested 3
+more - `list_organization_users`, `list_shop_role_templates`,
+`list_shop_staff`. New service: `app/Services/Admin/StaffDirectoryService.php`.
+All three are read-only and, matching the Postgres originals exactly,
+return an **empty array, not an error**, when the caller lacks the
+required role - verified with a non-privileged authenticated test user
+(`{"data":[],"error":null}` on both `list_organization_users` and
+`list_shop_staff`), then again with a real super_admin returning real
+rows for both. Note: the Postgres originals also silently return empty
+when `auth.uid()` is literally null (anonymous request), but that path
+is unreachable here since `/api/db/rpc/{name}` already sits behind
+`auth:sanctum` for every RPC (a pre-existing route decision from an
+earlier phase, not introduced by this port) - an unauthenticated
+request gets Laravel's standard 401 before ever reaching the
+dispatcher.
 
 Session update (2026-12-16, later): ported and live-tested 6 more -
 `archive_customer`, `restore_customer`, `archive_supplier`,
@@ -189,8 +205,8 @@ get_organization_overview, get_organization_shop_summary,
 get_purchase_edit_lock_info, get_sale_items_for_return,
 hard_delete_account, hard_delete_purchase,
 hard_delete_stock_item, inv_list_current_stock, inv_list_movements,
-inv_stock_valuation, list_organization_users,
-list_shop_products, list_shop_role_templates, list_shop_staff,
+inv_stock_valuation,
+list_shop_products,
 pur_cancel_return, pur_list_returns, pur_post_product_return,
 pur_post_return, pur_purchase_summary, pur_return_detail,
 pur_returnable_products, pur_supplier_purchases, repair_imei_integrity,
