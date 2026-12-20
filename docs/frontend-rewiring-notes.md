@@ -1539,10 +1539,18 @@ scrapping, personal ledger transaction create/edit, account opening
 balance, and — for `complete_pos_sale` and `get_erp_sales_report` — a
 full POS sale and a real production-mirrored sales report run), with all
 synthetic rows cleaned up afterward. `process_return_exchange`,
-`post_cash_transaction`, `post_expense`, and `update_expense` were fixed
-and confirmed correct by direct code/signature inspection but **not yet
-exercised end-to-end with a live HTTP call** — that remains on the list
-below.
+`post_cash_transaction`, `post_expense`, and `update_expense` were
+initially fixed by direct code/signature inspection, then **also
+live-tested end-to-end** in a follow-up pass: a synthetic shop/product/
+stock-item/account/customer set, a `complete_pos_sale` to create a real
+sale, then `process_return_exchange` against that sale (confirmed the
+`return_items` row posted with the correct `revenue_reversal`/
+`cogs_reversal` and the stock item correctly flipped back to
+`in_stock`), then `post_cash_transaction` (confirmed the `credit`
+transaction posted with the right account/amount/note),
+`post_expense` and `update_expense` (confirmed the `expenses` row was
+created and then correctly updated). All synthetic rows cleaned up
+afterward.
 
 The remaining ~70 RPC names were each individually checked against their
 real Postgres signature and dispatcher wiring during this pass; all were
@@ -1554,8 +1562,6 @@ already correctly wired (several multi-arg, higher-risk ones — e g.
 `repair_variant_colors_for_product`, `update_quick_purchase` — were
 checked individually, not just pattern-matched).
 
-**Still to do**: live-test `process_return_exchange`, `post_cash_transaction`,
-`post_expense`, and `update_expense` end-to-end with synthetic data;
-continue the broader page-by-page smoke-testing pass (purchase
-creation/edit, a purchase return, other report pages) before moving to
+**Still to do**: continue the broader page-by-page smoke-testing pass
+(purchase creation/edit, a purchase return, other report pages) before moving to
 Phase 8 (Android APK via Capacitor).
