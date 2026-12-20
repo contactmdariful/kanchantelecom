@@ -147,6 +147,51 @@ class DashboardOverviewService
     }
 
     /**
+     * Faithful port of the get_erp_cash_overview() RPC itself - distinct
+     * from accountsOverview() above (which is the frontend hook's grouped/
+     * totalled shape for a dashboard widget). This RPC returns a flat table
+     * of accounts with the exact original column names
+     * (account_id/account_name/today_inflow/today_outflow), and - like
+     * get_account_period_summary's aggregate branch - faithfully preserves
+     * the original's nullable-shop edge case: if the caller has no active
+     * shop set, `v_shop IS NULL OR a.shop_id = v_shop` becomes a no-op and
+     * every active account across every shop is returned, rather than
+     * throwing the stricter "no active shop" error accountsOverview() uses.
+     */
+    public function erpCashOverview(?string $uid): array
+    {
+        $shopId = Authz::currentShopId($uid);
+        $today = BdDate::today();
+
+        $accountsQuery = Account::where('status', 'active');
+        if ($shopId !== null) {
+            $accountsQuery->where('shop_id', $shopId);
+        }
+        $accounts = $accountsQuery->orderBy('account_type')->orderBy('name')->get();
+
+        return $accounts->map(function (Account $a) use ($today) {
+            $todayInflow = (float) $a->transactions()
+                ->where('type', 'credit')->where('status', 'active')->where('date', $today)->sum('amount');
+            $todayOutflow = (float) $a->transactions()
+                ->where('type', 'debit')->where('status', 'active')->where('date', $today)->sum('amount');
+            $lifetimeNet = (float) $a->transactions()->where('status', 'active')->get()
+                ->sum(fn ($t) => $t->type === 'credit' ? (float) $t->amount : -(float) $t->amount);
+            $expectedBalance = (float) ($a->opening_balance ?? 0) + $lifetimeNet;
+            $variance = (float) $a->current_balance - $expectedBalance;
+
+            return [
+                'account_id' => $a->id,
+                'account_name' => $a->name,
+                'account_type' => $a->account_type,
+                'current_balance' => (float) $a->current_balance,
+                'today_inflow' => $todayInflow,
+                'today_outflow' => $todayOutflow,
+                'variance' => round($variance, 2),
+            ];
+        })->values()->all();
+    }
+
+    /**
      * Port of useCustomerDueOverview(): open dues (pending/partial, on a
      * non-cancelled sale -- cancelled-sale dues are auto-resolved and never
      * counted, see cancel_sale's port) aggregated into an aging bucket

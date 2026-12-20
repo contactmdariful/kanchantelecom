@@ -135,7 +135,39 @@ round-trips with balance/state verification:
   that's correct Phase 3 business logic, not a bug)
 - `cancel_sale` — real migrated sale flipped `confirmed` → `cancelled` ✅
 
-### RPC backlog (28 of 92 distinct frontend RPC names — NOT yet ported)
+Session update (2026-12-20): ported and live-tested 1 more -
+`get_erp_cash_overview` (65 of 92 now wired). New method
+`DashboardOverviewService::erpCashOverview()` (same file as the
+earlier `accountsOverview()`/useAccountsOverview() port, but kept as
+a distinct method since the RPC's actual return shape is a flat
+per-account table with the original's exact column names
+(`account_id`/`account_name`/`today_inflow`/`today_outflow`/
+`variance`), not the grouped `{accounts, totals, grand, hasVariance}`
+shape the dashboard widget hook needs. Confirmed via
+`pg_get_functiondef` that the two share the identical per-account
+balance/variance formula, so `erpCashOverview()` duplicates just
+that computation rather than reusing `accountsOverview()`'s output.
+Faithfully preserves the original's nullable-shop edge case
+(`v_shop IS NULL OR a.shop_id = v_shop` becomes a no-op when the
+caller has no active shop set, returning every active account across
+every shop, rather than throwing) via a conditional `->where()`
+instead of `Authz::currentShopId()`'s throwing helper. Also
+discovered and preserved a genuine ordering subtlety: the original's
+`ORDER BY a.account_type, a.name` relies on `account_type` being a
+Postgres enum (sort order mobile_banking, bank, cash, other,
+mobile_recharge, confirmed via `pg_enum.enumsortorder`) rather than
+alphabetical order — verified the MySQL column is *also* declared as
+an `ENUM('mobile_banking','bank','cash','other','mobile_recharge')`
+in the exact same order, so Eloquent's plain `->orderBy('account_type')`
+already reproduces the original ordering with no extra code needed.
+Verified against real data: the 15 real active accounts in
+`ktms_test`, ordered exactly as expected; one account's
+(`bKash Agent`) variance (275,760) matched an independent raw SQL
+computation exactly; the nullable-shop edge case (caller with no
+`user_active_shop` row) correctly returned all 15 accounts instead
+of throwing.
+
+### RPC backlog (27 of 92 distinct frontend RPC names — NOT yet ported)
 
 Session update (2026-12-16, later still): ported and live-tested
 `audit_imei_integrity` and `search_imei_diagnostics` (64 of 92 now
@@ -392,7 +424,7 @@ audit_account_reconciliation, audit_invoice_integrity,
 create_first_shop, create_quick_purchase, edit_cash_transaction,
 export_stock_movements,
 get_cash_account_reconciliation,
-get_erp_cash_overview, get_erp_financial_summary, get_executive_dashboard,
+get_erp_financial_summary, get_executive_dashboard,
 hard_delete_account, hard_delete_purchase,
 hard_delete_stock_item,
 pur_cancel_return, pur_post_product_return,
