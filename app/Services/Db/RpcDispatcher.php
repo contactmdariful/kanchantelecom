@@ -278,6 +278,14 @@ class RpcDispatcher
                     $args['p_start'] ?? $args['_start'] ?? $args['start'] ?? null,
                     $args['p_end'] ?? $args['_end'] ?? $args['end'] ?? null,
                 ),
+                'get_cash_account_reconciliation' => app(\App\Services\Reports\CashAccountReconciliationService::class)->run(
+                    $args['_account_id'] ?? $args['account_id'],
+                    $args['_date_from'] ?? $args['date_from'],
+                    $args['_date_to'] ?? $args['date_to'],
+                ),
+                'stock_reconciliation_report' => app(\App\Services\Inventory\StockReconciliationReportService::class)->run(
+                    $args['p_shop_id'] ?? $args['_shop_id'] ?? $args['shop_id'],
+                ),
                 'search_imei_diagnostics' => app(\App\Services\Audit\ImeiIntegrityAuditService::class)->searchImei($uid, $args['_imei'] ?? $args['imei'] ?? null),
 
                 'get_account_period_summary' => app(\App\Services\Reports\AccountPeriodSummaryService::class)->run(

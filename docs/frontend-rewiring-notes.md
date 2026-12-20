@@ -254,7 +254,42 @@ exactly, and `gross_profit` (৳75,287), `pending_dues` (39),
 computations exactly; `last_month` with today pinned at 2026-12-20
 correctly resolved to 2026-11-01..2026-11-30.
 
-### RPC backlog (25 of 92 distinct frontend RPC names — NOT yet ported)
+Session update (2026-12-20, later still): ported and live-tested 2
+more - `get_cash_account_reconciliation`, `stock_reconciliation_report`
+(69 of 92 now wired). New services
+`app/Services/Reports/CashAccountReconciliationService.php` and
+`app/Services/Inventory/StockReconciliationReportService.php`. Both
+have NO authorization check at all, matching their originals exactly
+(any authenticated caller can reconcile any account/shop by id).
+`CashAccountReconciliationService` uses `withoutShopScope()`
+throughout (same ShopScope pitfall as the previous update);
+`StockReconciliationReportService` is built entirely on raw
+`DB::table()` calls so the issue never arises. The cash
+reconciliation RPC has two genuinely distinct balance concepts
+worth noting: `opening_balance`/`closing_balance` are period-scoped
+(snapshot-preferring, as of `_date_from`), while `variance` compares
+the account's raw `current_balance` against a date-unbounded
+lifetime-ledger replay - independent of the `_date_from`/`_date_to`
+the caller passed in for the other columns, exactly as the original
+computes it via a separate un-filtered subquery. The stock
+reconciliation RPC counts received/sold/damaged/returned/current
+stock via five independent product-grouped counts (not joined to
+each other) and only lists a product if it appears in at least one
+of those five sets, ordered by `ABS(variance) DESC, name`.
+
+Verified against real data: the cash reconciliation for the bKash
+Agent account over August 2026 (cash_in ৳9,850, cash_out ৳7,850,
+variance ৳275,760) matched the already-verified
+`get_erp_cash_overview` variance for the same account exactly; the
+stock reconciliation report for the real shop returned 487 rows,
+and its top (largest-variance) row's received/sold/current_stock
+(566/148/27, expected 418, variance -391) matched independent raw
+SQL exactly; the 487-row total also matched an independent
+UNION-based distinct-product-id count. Both tested over HTTP with an
+ordinary (non-super-admin, no-active-shop) caller per this session's
+new testing discipline.
+
+### RPC backlog (23 of 92 distinct frontend RPC names — NOT yet ported)
 
 Session update (2026-12-16, later still): ported and live-tested
 `audit_imei_integrity` and `search_imei_diagnostics` (64 of 92 now
@@ -510,14 +545,13 @@ accounts_fresh_start,
 audit_account_reconciliation, audit_invoice_integrity,
 create_first_shop, create_quick_purchase, edit_cash_transaction,
 export_stock_movements,
-get_cash_account_reconciliation,
 hard_delete_account, hard_delete_purchase,
 hard_delete_stock_item,
 pur_cancel_return, pur_post_product_return,
 pur_post_return, repair_imei_integrity,
 repair_variant_colors_for_product, resolve_drift_alert,
 scan_inventory_drift,
-stock_reconciliation_report, unlock_daily_closing,
+unlock_daily_closing,
 update_account_balance, update_customer_financials,
 update_purchase_metadata, update_quick_purchase, update_supplier_financials
 ```
