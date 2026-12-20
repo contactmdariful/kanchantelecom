@@ -1,0 +1,31 @@
+name: Ops - Probe docroot dir (read-only)
+on:
+  workflow_dispatch: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inspect existing dokan.kanchantelecom.com dir + uapi subdomain funcs
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          script_stop: false
+          script: |
+            echo "== contents of ~/dokan.kanchantelecom.com =="
+            ls -la "$HOME/dokan.kanchantelecom.com" 2>&1 | head -30
+            echo "== is it already a symlink? =="
+            readlink -f "$HOME/dokan.kanchantelecom.com"
+            echo "== disk usage =="
+            du -sh "$HOME/dokan.kanchantelecom.com" 2>&1
+            echo "== uapi SubDomain editsubdomain help =="
+            uapi --showargs SubDomain editsubdomain 2>&1
+            echo "== cpanel userdata for this domain (docroot path on record) =="
+            grep -rl "dokan.kanchantelecom.com" /var/cpanel/userdata/*/ 2>/dev/null
+            echo "== php/node/npm presence =="
+            php -v | head -1
+            node -v 2>&1
+            npm -v 2>&1
