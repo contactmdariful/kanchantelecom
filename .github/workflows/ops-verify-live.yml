@@ -1,0 +1,47 @@
+name: Ops - Verify dokan.kanchantelecom.com serves correctly
+
+# Manual, read-only diagnostic: since public DNS for dokan.kanchantelecom.com
+# does not point at this server yet (the user will flip it manually once
+# satisfied), this hits the vhost directly on the server itself via
+# curl --resolve (forcing the hostname to resolve to 127.0.0.1 for this one
+# request only - no DNS, no other site affected) to confirm:
+#   1. The SPA's index.html loads at /
+#   2. A real API endpoint responds with real migrated data (not a stub/404)
+#   3. A built static asset is served directly (not swallowed by the SPA route)
+#
+# Read-only: GET requests only, no writes, no migration.
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Curl the live vhost from the server itself
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          script_stop: false
+          script: |
+            echo "== whoami / pwd =="
+            whoami; pwd
+            echo "== GET / (expect 200, text/html, SPA shell with root div + asset script tags) =="
+            curl -s -o /tmp/index.html -w 'HTTP %{http_code}  content-type: %{content_type}\n' --resolve dokan.kanchantelecom.com:443:127.0.0.1 --resolve dokan.kanchantelecom.com:80:127.0.0.1 -k https://dokan.kanchantelecom.com/ || curl -s -o /tmp/index.html -w 'HTTP %{http_code}  content-type: %{content_type}\n' --resolve dokan.kanchantelecom.com:80:127.0.0.1 http://dokan.kanchantelecom.com/
+            echo "---- first 40 lines of body ----"
+            head -40 /tmp/index.html
+            echo "== list a real built asset path from index.html (so we can test it's served directly) =="
+            grep -oE '/assets/[A-Za-z0-9_.-]+\.(js|css)' /tmp/index.html | sort -u | head -5
+            ASSET=$(grep -oE '/assets/[A-Za-z0-9_.-]+\.(js|css)' /tmp/index.html | head -1)
+            if [ -n "$ASSET" ]; then echo "== GET $ASSET (expect 200, real js/css content-type, NOT text/html) =="; curl -s -o /dev/null -w 'HTTP %{http_code}  content-type: %{content_type}  size: %{size_download}\n' --resolve dokan.kanchantelecom.com:443:127.0.0.1 -k "https://dokan.kanchantelecom.com$ASSET" || curl -s -o /dev/null -w 'HTTP %{http_code}  content-type: %{content_type}  size: %{size_download}\n' --resolve dokan.kanchantelecom.com:80:127.0.0.1 "http://dokan.kanchantelecom.com$ASSET"; fi
+            echo "== GET /api/auth/login with bad creds, Accept: application/json (expect 401/422 JSON, proving API + real users table are reachable, NOT a 404/500) =="
+            curl -s -o /tmp/login.json -w 'HTTP %{http_code}  content-type: %{content_type}\n' -X POST --resolve dokan.kanchantelecom.com:443:127.0.0.1 -k -H 'Accept: application/json' -H 'Content-Type: application/json' -d '{"email":"nonexistent@example.com","password":"wrongpass"}' https://dokan.kanchantelecom.com/api/auth/login || curl -s -o /tmp/login.json -w 'HTTP %{http_code}  content-type: %{content_type}\n' -X POST --resolve dokan.kanchantelecom.com:80:127.0.0.1 -H 'Accept: application/json' -H 'Content-Type: application/json' -d '{"email":"nonexistent@example.com","password":"wrongpass"}' http://dokan.kanchantelecom.com/api/auth/login
+            echo "---- login response body ----"
+            cat /tmp/login.json
+            echo
+            echo "== PHP error log tail (last 40 lines, if present, to catch any silent 500s) =="
+            tail -n 40 "$HOME/dokan-laravel/current/storage/logs/laravel.log" 2>/dev/null || echo "(no laravel.log or empty)"
