@@ -1001,13 +1001,11 @@ Any other paginated list RPC ported later whose sort can include a
 computed (non-column) field needs the same care — check this before
 assuming SQL-level pagination is safe.
 
-Calling any of the names below returns a clean `{"error": {"code":
-"NOT_IMPLEMENTED"}, "status": 501}` rather than a silent failure or
-crash, so it's obvious in QA exactly what's missing:
-
-```
-repair_variant_colors_for_product
-```
+All 92 of 92 distinct frontend-called RPC names are now ported and
+wired in `RpcDispatcher`. The "clean `{"error": {"code":
+"NOT_IMPLEMENTED"}, "status": 501}`" fallback described above is no
+longer hit by anything the frontend actually calls — it remains in
+place only as a safety net for any RPC name not yet accounted for.
 
 Session update (2026-12-20, later still): ported and live-tested
 `pur_post_return`, `pur_cancel_return`, and `pur_post_product_return`
@@ -1104,6 +1102,69 @@ stock_movements, dry-run preview JSON, relinks across 4 tables per
 color group) whose full source was already fetched earlier in this
 project's effort; it is deliberately left for a dedicated, carefully-
 verified pass rather than rushed through here.
+
+Session update (2026-12-21): ported and live-tested
+`repair_variant_colors_for_product` — **all 92/92 frontend RPCs are
+now ported.** New service: `app/Services/Inventory/
+RepairVariantColorsForProductService.php`. This is a maintenance/
+repair tool, not part of any normal transaction flow: for a given
+product it walks every distinct (ram, storage) "variant group" found
+either in product_variants or in variant_groups rows, and for each
+group finds every distinct color appearing across 4 independent
+sources (product_variants.color, stock_items.color, sale_items'
+resolved color via its stock_item/variant, stock_movements' resolved
+color the same way). For each color it either reactivates an archived
+product_variants row, inserts a brand-new active one, or leaves an
+existing active one alone, then relinks any stock_items/
+purchase_items/sale_items/stock_movements rows pointing at a
+*different* variant in the same group over to the correct one —
+consolidating duplicate variant rows without ever deleting them.
+
+Two genuine quirks were confirmed from the fetched Postgres source and
+reproduced exactly, not "fixed": (1) a dry-run preview of a color that
+would need a brand-new variant never estimates its relink counts
+(the original sets the target id to NULL in dry-run before insert,
+and the relink-counting block is gated on target-id-not-null), while
+an existing/reactivated color's relink counts ARE estimated even in
+dry-run; (2) the sale_items/stock_movements relink steps have no
+color filter at all — they unconditionally resync any sale_item or
+stock_movement in the group whose variant_id differs from its own
+linked stock_item's variant_id, and this runs once per color
+iteration in the group (idempotent after the first fix, so a dry-run
+preview that never actually fixes anything can double- or triple-count
+the same mismatched row across colors, while a real run typically
+only counts it once since the first iteration already corrects it).
+Authorization is `Authz::isManager()` only (no shop_id parameter is
+taken at all — matching the original's `is_manager(auth.uid())`,
+itself scoped to the caller's current active shop).
+
+One implementation pitfall worth noting for future work in this
+codebase: Eloquent's `Collection::merge()` keys items by the model's
+primary key, so merging two Eloquent collections built from
+`selectRaw()`-only aggregate queries (no `id` column selected) can
+silently collapse or drop rows — the fix was to iterate both result
+sets into a plain keyed array by hand instead of calling `merge()`.
+
+Live-verified against a dedicated synthetic shop/product (two
+duplicate active "Black" variants, two duplicate archived "Blue"
+variants, no "Red" variant at all, plus stock_items/purchase_items/
+a sale_item/a stock_movement deliberately linked to the "wrong"
+duplicate or to a mismatched variant): dry-run correctly reactivated
+nothing yet but previewed `will_reactivate: ["Blue"]`,
+`will_insert: ["Red"]`, and the asymmetric relink-count preview
+described above; the real run correctly reactivated the oldest Blue
+variant, inserted a new active Red variant, relinked every stock/
+purchase/sale/movement row to its correct canonical variant (confirmed
+via direct SQL on every affected row), left the duplicate variant rows
+untouched (never deleted, matching the original), and wrote an
+`audit_logs` row with accurate counts and the caller's shop_id
+auto-filled via `BelongsToShop` (matching the original's own
+`shop_id DEFAULT current_shop_id()` column default, since the
+original INSERT omits shop_id too). A second real run confirmed full
+idempotency (every count zero, nothing left to fix). Cashier
+(non-manager) access was correctly refused, and a nonexistent product
+id correctly produced a zero-groups, no-op result. All synthetic data
+was deleted afterward, confirmed via direct SQL counts.
 
 ## Major scope discovery (2026-12-16): Supabase Edge Functions
 

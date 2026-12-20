@@ -391,6 +391,11 @@ class RpcDispatcher
                     $uid,
                     $args['_payload'] ?? $args['payload'] ?? [],
                 ),
+                'repair_variant_colors_for_product' => app(\App\Services\Inventory\RepairVariantColorsForProductService::class)->run(
+                    $uid,
+                    $args['_product_id'] ?? $args['product_id'],
+                    (bool) ($args['_dry_run'] ?? $args['dry_run'] ?? true),
+                ),
                 'resolve_drift_alert' => app(\App\Services\Inventory\ResolveDriftAlertService::class)->run(
                     $uid,
                     $args['_alert_id'] ?? $args['alert_id'],
