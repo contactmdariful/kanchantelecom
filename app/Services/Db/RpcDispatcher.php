@@ -430,7 +430,10 @@ class RpcDispatcher
 
                 'get_erp_sales_report' => app(SalesSummaryReportService::class)->run($uid, $args),
                 'get_sale_items_with_cogs' => app(ProfitSummaryReportService::class)->saleItemsWithCogs(
-                    $uid, $args['_date_from'] ?? $args['date_from'], $args['_date_to'] ?? $args['date_to'],
+                    $uid,
+                    $args['_shop_id'] ?? $args['shop_id'],
+                    $args['_from_date'] ?? $args['from_date'],
+                    $args['_to_date'] ?? $args['to_date'],
                 ),
                 'get_account_opening_balance' => app(AccountStatementService::class)->openingBalance(
                     $uid,

@@ -1409,3 +1409,72 @@ concern - don't try to wire it through the HTTP dispatch path above.
   NOT_IMPLEMENTED` is immediately visible in the browser network tab
   and in server logs, unlike a query that silently returns wrong or
   empty data.
+
+## Frontend smoke testing (2026-12-21) — first real `npm run dev` pass
+
+With the RPC backlog complete (92/92), started real frontend smoke
+testing: `npm run dev` in `dokan-managment` with `VITE_API_BASE_URL`
+set to the local Laravel server. The sandboxed browser pane available
+in this session could not reach the container's own localhost (no dev
+server on that surface), so this pass was done at the HTTP/API layer —
+exercising the exact request shapes the shim sends for login, the
+dashboard's `.from()` queries, and several report RPCs — rather than a
+pixel-level rendered-page check. Two real, pre-existing bugs were
+found and fixed this way (neither was part of the 92-RPC backlog
+itself, since both predate it / sit beside it):
+
+1. **`laravelShim.ts`'s `rpc()` was not chainable.** Real supabase-js's
+   `rpc()` returns a `PostgrestFilterBuilder`, so a caller can chain
+   `.order()`/`.range()` before awaiting it — and
+   `ProfitSummaryReport.tsx` does exactly this via `fetchAllRows`,
+   which calls `.range()` on `supabase.rpc(...).order(...)`. The
+   shim's `rpc()` was a plain `async` function returning a bare
+   Promise, so `.order()` on it threw a TypeError at runtime -- this
+   page was completely broken despite every RPC behind it working
+   correctly in isolation. Fixed by replacing it with a
+   `LaravelRpcBuilder` class (same thenable-builder pattern already
+   used for `.from()`/`LaravelQueryBuilder`) that applies
+   `.order()`/`.range()`/`.limit()` client-side to the array result.
+   Committed to `dokan-managment` (`f99a902`).
+
+2. **`get_sale_items_with_cogs` was wired with the wrong argument names
+   AND was missing its entire reversal computation.** The dispatcher
+   read `_date_from`/`_date_to`, but the frontend (and the real fetched
+   Postgres source) use `_from_date`/`_to_date` — every call was
+   silently failing. Once the names were fixed, a deeper issue showed:
+   the existing `ProfitSummaryReportService::saleItemsWithCogs()` was a
+   plain join that never computed the original's sales-return-reversal
+   adjustments (`returned_quantity`, `revenue_reversal`,
+   `cogs_reversal`, `net_cogs`, and a `calc_total`/`net_amount` already
+   net of reversals) — fields the frontend explicitly depends on
+   un-adjusted-a-second-time (see the comment at its call site in
+   `ProfitSummaryReport.tsx`). Re-fetched the live Postgres source and
+   rewrote the method to join `return_items`/`returns` (status
+   'completed', not deleted) exactly as the original does. Also
+   confirmed and preserved two things faithfully: the original takes
+   an explicit `_shop_id` parameter and filters by it directly — it
+   does **not** derive shop_id from the caller's active shop, and its
+   body has no authorization/membership check at all (SECURITY
+   DEFINER, no guard) — so in the live system, any authenticated
+   caller can read any shop's profit figures by passing a different
+   shop_id. This is a pre-existing permissiveness in the real app, not
+   introduced here, and is preserved rather than "fixed" into a
+   stricter check. Verified against real production-mirrored data in
+   `ktms_test` (a shop with genuine completed sales returns): a sale
+   item with a ৳450 revenue reversal and ৳310 COGS reversal correctly
+   came back with `calc_total`/`net_amount` = 0 and `net_cogs` = 0,
+   while an unrelated cancelled sale was correctly excluded. Read-only
+   verification, no test data to clean up. Committed to
+   `kanchantelecom` alongside this note.
+
+Smoke testing so far covered: login via `sign-in-with-identifier`
+(full session issuance verified), the Dashboard page's `.from()`
+queries (sales/expenses/purchases/counts, including an embedded
+`customers(name)` relation select), `list_shop_products`, and the two
+endpoints behind `ProfitSummaryReport.tsx`. Not yet covered: POS sale
+completion, purchase creation/edit, purchase returns, and other report
+pages — continue this pass before moving to Phase 8 (Android APK via
+Capacitor). If a future session gets a working browser connection to
+this container (or runs on a surface where the built-in browser can
+reach localhost), prefer an actual rendered-page click-through over
+the API-layer approximation used here.
