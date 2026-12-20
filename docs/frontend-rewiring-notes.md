@@ -573,7 +573,73 @@ audit log's old/new values confirmed exact; a real non-blank
 on write; a nonexistent id correctly returned "Purchase not found".
 All test users and synthetic rows were cleaned up afterward.
 
-### RPC backlog (9 of 92 distinct frontend RPC names — NOT yet ported)
+Session update (2026-12-20, later still): ported and live-tested 3
+more - `accounts_fresh_start`, `create_first_shop`,
+`edit_cash_transaction` (86 of 92 now wired). New services:
+`app/Services/Finance/AccountsFreshStartService.php`,
+`app/Services/Admin/CreateFirstShopService.php`,
+`app/Services/Finance/EditCashTransactionService.php`.
+
+`create_first_shop` requires super_admin; creates the shop, grants
+the creating super_admin an active `shop_admin` role in it, and sets
+it as their active shop - all three in one DB transaction, matching
+the original's RETURNS shops contract.
+
+`accounts_fresh_start` is a destructive, shop-wide "start over"
+operation requiring an active shop and `Authz::isAdminOrSuper()`.
+`_new_openings` must be a JSON object whose keys are all real
+account ids in the caller's own shop (any foreign/invalid key
+refuses the whole call with a count of the bad keys, before
+anything is touched). Captures a full "before" snapshot (every
+account row, every about-to-be-deleted transaction/reconciliation
+row) into `accounts_reset_snapshots` BEFORE deleting anything, then:
+deletes only `manual`/`reconciliation`-referenced transactions (NOT
+sale/purchase-linked ledger entries), deletes EVERY reconciliation
+row in the shop with no reference_type filter at all (asymmetric
+vs. the transactions delete - the original's own behavior), applies
+new opening balances only to the accounts named in the payload, and
+finally recomputes EVERY account's `current_balance` in the shop
+(not just the ones with a new opening) from its now-remaining
+ledger. The snapshot's JSON shape uses Eloquent's own attribute/cast
+representation rather than a byte-for-byte copy of the original
+Postgres row format - acceptable since this field is an audit/
+manual-recovery trail only, never read back by other business
+logic.
+
+`edit_cash_transaction` has no authorization check of its own -
+implemented, like the original, as "void the original leg(s), then
+post a brand-new replacement entry" by delegating to the
+already-ported `VoidCashTransactionService` (which enforces the
+real active-shop/role authorization) and `PostCashTransactionService`.
+Refuses to edit any transaction whose reference_type isn't
+`manual`/`cash_in_linked`/`cash_out_linked`. Marks the NEW
+transaction row(s) - never the original, now-voided one - with
+`edited_at`/`edit_count++`, and logs an `edit_transaction` audit_logs
+entry against the ORIGINAL transaction's id capturing before/after
+amount, date and account.
+
+Verified live: `create_first_shop` - a regular user was denied, a
+super_admin's call created a shop and was confirmed (via direct SQL)
+to hold both the new `shop_admin` `user_shop_roles` row and the
+matching `user_active_shop` pointer. `accounts_fresh_start` - on a
+synthetic shop with 2 accounts and 3 transactions (2 manual, 1
+sale-linked), a call touching only one account's opening balance
+correctly reported `manual_removed: 2`, left the untouched account's
+opening_balance alone, recomputed both accounts' current_balance
+from the surviving sale-linked transaction alone (confirmed via
+direct SQL: 200+15=215 and 500+0=500), and correctly refused both a
+foreign account id in `_new_openings` and a non-object payload.
+`edit_cash_transaction` - posting then editing a manual Cash In
+(amount changed, moved to a different account) correctly voided the
+original transaction, created a new active one on the new account
+with `edit_count=1`, recomputed both accounts' `current_balance`
+correctly, and logged the edit audit entry against the original
+transaction's id; editing a sale-linked transaction was correctly
+refused, and a nonexistent transaction id correctly errored "not
+found". The entire synthetic shop (accounts, transactions, snapshot,
+roles) and all test users were deleted afterward.
+
+### RPC backlog (6 of 92 distinct frontend RPC names — NOT yet ported)
 
 Session update (2026-12-16, later still): ported and live-tested
 `audit_imei_integrity` and `search_imei_diagnostics` (64 of 92 now
@@ -825,21 +891,19 @@ Calling any of the names below returns a clean `{"error": {"code":
 crash, so it's obvious in QA exactly what's missing:
 
 ```
-accounts_fresh_start,
-create_first_shop, create_quick_purchase, edit_cash_transaction,
+create_quick_purchase,
 pur_cancel_return, pur_post_product_return,
 pur_post_return,
 repair_variant_colors_for_product,
 update_quick_purchase
 ```
 
-Most of these are read-only report/admin/audit RPCs (dashboards,
-list-with-balance views, IMEI/drift audits, purchase-return family) in
-the same spirit as the ~15 reports Phase 4 already deferred. A few are
-mutating (`archive_*`/`restore_*`, `hard_delete_*`, `edit_cash_transaction`,
-`update_*_financials`) and will need the same careful "faithful port
-with balance-recompute semantics" treatment as the 30 already-ported
-RPCs — these should **not** be treated as quick wins.
+All 6 remaining are mutating purchase-flow RPCs (quick-purchase
+create/update, the purchase-return post/cancel family, and the
+variant-color repair) and will need the same careful "faithful port
+with balance-recompute/stock-recompute semantics" treatment as the
+86 already-ported RPCs — these should **not** be treated as quick
+wins.
 
 ## Major scope discovery (2026-12-16): Supabase Edge Functions
 
