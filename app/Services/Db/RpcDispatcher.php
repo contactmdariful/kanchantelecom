@@ -365,6 +365,15 @@ class RpcDispatcher
                     $args['p_date'] ?? $args['_date'] ?? $args['date'] ?? null,
                     $args['p_note'] ?? $args['_note'] ?? $args['note'] ?? null,
                 ),
+                'create_quick_purchase' => app(\App\Services\Purchasing\CreateQuickPurchaseService::class)->run(
+                    $uid,
+                    $args['_payload'] ?? $args['payload'] ?? [],
+                ),
+                'update_quick_purchase' => app(\App\Services\Purchasing\UpdateQuickPurchaseService::class)->run(
+                    $uid,
+                    $args['_purchase_id'] ?? $args['purchase_id'],
+                    $args['_payload'] ?? $args['payload'] ?? [],
+                ),
                 'resolve_drift_alert' => app(\App\Services\Inventory\ResolveDriftAlertService::class)->run(
                     $uid,
                     $args['_alert_id'] ?? $args['alert_id'],

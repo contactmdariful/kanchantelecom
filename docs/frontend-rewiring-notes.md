@@ -639,7 +639,122 @@ refused, and a nonexistent transaction id correctly errored "not
 found". The entire synthetic shop (accounts, transactions, snapshot,
 roles) and all test users were deleted afterward.
 
-### RPC backlog (6 of 92 distinct frontend RPC names — NOT yet ported)
+### RPC backlog (4 of 92 distinct frontend RPC names — NOT yet ported)
+
+Session update (2026-12-20, later still): ported and live-tested
+`create_quick_purchase` and `update_quick_purchase` (88/92 RPCs now
+ported). Both are faithful ports of the large, multi-step purchase-
+creation/edit functions: line items, per-line stock_items (bulk
+quantity-tracked or IMEI/serial-tracked with per-unit entries),
+expiry-tracked `inventory_batches` + an `inventory_ledger` movement
+per batched line (via the existing `InventoryService::
+recordLedgerMovement()` port of `inv_record_movement`'s simpler
+overload), payment-split validation against live account balances
+(row-locked), supplier "Opening Stock" special-casing (forces the
+purchase to read as fully paid with no real payment/transaction/
+account-debit rows, exactly like the original), the
+`pur_number_counters` auto-incrementing reference-number sequence,
+`supplier_purchase_balances` aggregate upsert, and an idempotency-
+key guard on `create_quick_purchase` (checked explicitly before
+insert; the original's backing Postgres partial unique index on
+`(shop_id, idempotency_key)` was never carried over by the MySQL
+migration - a disclosed, inherited schema gap, the same class of
+issue as the `inventory_drift_alerts` partial-unique-index gap found
+earlier - so an extremely narrow concurrent-double-submit race is
+possible here that the original's database constraint would have
+prevented; the common case, an impatient repeat click, is still
+handled correctly). `update_quick_purchase` additionally enforces a
+"sold stock guard" (refuses to edit if any of the purchase's own
+stock_items have already sold/returned/damaged) and an "expiry batch
+guard" (refuses if any `inventory_ledger` row for this purchase has
+`quantity_out > 0`), then does a full reverse-old/reapply-new cycle.
+
+A genuine architecture correction made partway through this port: an
+early draft of both services manually wrote
+`accounts.current_balance` via raw query-builder `UPDATE`s (mirroring
+the original SQL's own explicit `UPDATE accounts SET current_balance
+= current_balance - ...` statements). That is wrong on this codebase
+--- `accounts.current_balance` is a fully *derived* value
+(`DerivesAccountBalance`/`SyncsAccountBalance`: every
+`Transaction::create()`/`->delete()` on an Eloquent model instance
+recomputes the account's balance from `opening_balance + SUM(active
+transactions)` via model events), exactly mirroring what the
+original Postgres schema's own `trg_accounts_derive_balance` BEFORE
+UPDATE trigger does to the same explicit `UPDATE` statements in the
+original functions (the docblock on `DerivesAccountBalance` explains
+this was discovered and faithfully modeled in an earlier session). A
+raw query-builder `->update()` bypasses Eloquent model events
+entirely, so it would have silently overwritten the derived value
+with an uncomputed, unvalidated one. Fixed to rely purely on
+`Transaction::create()`/model-instance `->delete()` for every
+account-balance effect, matching the already-shipped
+`EditPurchaseService`/`CancelPurchaseService` precedent exactly (no
+manual balance math in either of those). Caught and corrected before
+any live test ran against real account rows.
+
+Also corrected before testing: `PurNumberCounter` and
+`SupplierPurchaseBalance` both have composite primary keys (no
+single `id` column), so a loaded Eloquent model's own `->update()`
+cannot target them (it filters by `id`, which doesn't exist on these
+tables) - fixed to read-then-write through the query builder
+directly under a row lock, matching the existing
+`SupplierPurchaseBalance` read/write pattern already established in
+`EditPurchaseService`/`CancelPurchaseService`.
+
+`supplier_purchase_balances.outstanding_amount` is a `GENERATED
+ALWAYS AS (purchase_total - paid_amount)` column in the original
+Postgres schema, migrated to MySQL as a plain nullable column with
+no generation (confirmed via `information_schema` on both sides) -
+neither this port nor the pre-existing `EditPurchaseService`/
+`CancelPurchaseService` write it, matching the original function
+bodies, which never assign to it either (it's a side effect of the
+Postgres column definition, invisible to the functions' own SQL).
+Left as a disclosed, inherited gap, not silently patched.
+
+`update_quick_purchase`'s original temporarily disables two named
+Postgres triggers on `inventory_ledger`
+(`trg_inv_ledger_no_delete`/`trg_inv_ledger_no_update`) so it can
+delete and rewrite that purchase's ledger history; neither trigger
+exists in the MySQL schema (confirmed via the table's migration
+file), so there was nothing to disable/re-enable - the DELETE just
+runs directly. Another disclosed, inherited gap (the append-only
+protection itself didn't carry over), not something this port adds
+a MySQL-side replacement for.
+
+Also reproduced faithfully: `update_quick_purchase`'s tracked-entry
+(IMEI/serial) loop does NOT read `warranty_start_date`/
+`warranty_end_date` off the incoming entry at all (unlike
+`create_quick_purchase`, which does) - it unconditionally applies
+the product's `warranty_duration_months` default whenever one
+exists. Confirmed directly from the fetched Postgres source, not an
+oversight.
+
+Live-verified end to end with synthetic shop/supplier/product/
+account data only (a dedicated shop, two suppliers including one
+literally named "Opening Stock", a bulk/quantity product, an
+IMEI-tracked product, an expiry-tracked product, two accounts):
+`create_quick_purchase` correctly computed totals (lines + other
+charges - overall discount), created purchase_items/stock_items/
+stock_movements, created an inventory_batches + ledger row for the
+expiry product (running_balance confirmed via SQL), recomputed the
+paying account's balance correctly via the Transaction-event chain,
+refused a missing expiry date on an expiry-tracked product, forced
+full/no-payment behavior for the "Opening Stock" supplier even when
+a large payment split was supplied, returned the SAME purchase id on
+a repeated call with the same `idempotency_key`, and refused a
+non-member user. `update_quick_purchase` correctly reversed the old
+payment (account balance restored), applied the new payment to a
+different account, recalculated totals/date, replaced all
+line/stock data, refused once a stock item from the purchase was
+marked sold, refused once an ledger row for an expiry-tracked
+purchase showed `quantity_out > 0`, refused on a cancelled purchase,
+and errored "Purchase not found" for a nonexistent id. The entire
+synthetic shop (purchases, items, stock_items, stock_movements,
+inventory_batches/ledger, accounts, suppliers, products, roles,
+active-shop pointers, tokens) and all test users were deleted
+afterward, confirmed via direct SQL counts.
+
+### RPC backlog (4 of 92 distinct frontend RPC names — NOT yet ported)
 
 Session update (2026-12-16, later still): ported and live-tested
 `audit_imei_integrity` and `search_imei_diagnostics` (64 of 92 now
@@ -891,11 +1006,9 @@ Calling any of the names below returns a clean `{"error": {"code":
 crash, so it's obvious in QA exactly what's missing:
 
 ```
-create_quick_purchase,
 pur_cancel_return, pur_post_product_return,
 pur_post_return,
-repair_variant_colors_for_product,
-update_quick_purchase
+repair_variant_colors_for_product
 ```
 
 All 6 remaining are mutating purchase-flow RPCs (quick-purchase
