@@ -30,18 +30,25 @@ jobs:
           script: |
             echo "== whoami / pwd =="
             whoami; pwd
-            echo "== GET / (expect 200, text/html, SPA shell with root div + asset script tags) =="
-            curl -s -o /tmp/index.html -w 'HTTP %{http_code}  content-type: %{content_type}\n' --resolve dokan.kanchantelecom.com:443:127.0.0.1 --resolve dokan.kanchantelecom.com:80:127.0.0.1 -k https://dokan.kanchantelecom.com/ || curl -s -o /tmp/index.html -w 'HTTP %{http_code}  content-type: %{content_type}\n' --resolve dokan.kanchantelecom.com:80:127.0.0.1 http://dokan.kanchantelecom.com/
-            echo "---- first 40 lines of body ----"
-            head -40 /tmp/index.html
+            echo "== GET / over plain HTTP:80 with Host header (name-based vhost routing, no SNI/cert dependency) - expect 200, text/html, SPA shell =="
+            curl -s -o /tmp/index.html -w 'HTTP %{http_code}  content-type: %{content_type}\n' --resolve dokan.kanchantelecom.com:80:127.0.0.1 http://dokan.kanchantelecom.com/
+            echo "---- first 60 lines of body ----"
+            head -60 /tmp/index.html
             echo "== list a real built asset path from index.html (so we can test it's served directly) =="
-            grep -oE '/assets/[A-Za-z0-9_.-]+\.(js|css)' /tmp/index.html | sort -u | head -5
-            ASSET=$(grep -oE '/assets/[A-Za-z0-9_.-]+\.(js|css)' /tmp/index.html | head -1)
-            if [ -n "$ASSET" ]; then echo "== GET $ASSET (expect 200, real js/css content-type, NOT text/html) =="; curl -s -o /dev/null -w 'HTTP %{http_code}  content-type: %{content_type}  size: %{size_download}\n' --resolve dokan.kanchantelecom.com:443:127.0.0.1 -k "https://dokan.kanchantelecom.com$ASSET" || curl -s -o /dev/null -w 'HTTP %{http_code}  content-type: %{content_type}  size: %{size_download}\n' --resolve dokan.kanchantelecom.com:80:127.0.0.1 "http://dokan.kanchantelecom.com$ASSET"; fi
-            echo "== GET /api/auth/login with bad creds, Accept: application/json (expect 401/422 JSON, proving API + real users table are reachable, NOT a 404/500) =="
-            curl -s -o /tmp/login.json -w 'HTTP %{http_code}  content-type: %{content_type}\n' -X POST --resolve dokan.kanchantelecom.com:443:127.0.0.1 -k -H 'Accept: application/json' -H 'Content-Type: application/json' -d '{"email":"nonexistent@example.com","password":"wrongpass"}' https://dokan.kanchantelecom.com/api/auth/login || curl -s -o /tmp/login.json -w 'HTTP %{http_code}  content-type: %{content_type}\n' -X POST --resolve dokan.kanchantelecom.com:80:127.0.0.1 -H 'Accept: application/json' -H 'Content-Type: application/json' -d '{"email":"nonexistent@example.com","password":"wrongpass"}' http://dokan.kanchantelecom.com/api/auth/login
+            grep -oE '"/assets/[A-Za-z0-9_./-]+\.(js|css)"' /tmp/index.html | tr -d '"' | sort -u | head -5
+            ASSET=$(grep -oE '"/assets/[A-Za-z0-9_./-]+\.(js|css)"' /tmp/index.html | tr -d '"' | head -1)
+            if [ -n "$ASSET" ]; then echo "== GET $ASSET over HTTP:80 (expect 200, real js/css content-type, NOT text/html) =="; curl -s -o /dev/null -w 'HTTP %{http_code}  content-type: %{content_type}  size: %{size_download}\n' --resolve dokan.kanchantelecom.com:80:127.0.0.1 "http://dokan.kanchantelecom.com$ASSET"; else echo "(no asset path found in index.html - see body dump above)"; fi
+            echo "== GET /api/auth/login over HTTP:80 with bad creds, Accept: application/json (expect 401/422 JSON, proving API + real users table are reachable, NOT a 404/500) =="
+            curl -s -o /tmp/login.json -w 'HTTP %{http_code}  content-type: %{content_type}\n' -X POST --resolve dokan.kanchantelecom.com:80:127.0.0.1 -H 'Accept: application/json' -H 'Content-Type: application/json' -d '{"email":"nonexistent@example.com","password":"wrongpass"}' http://dokan.kanchantelecom.com/api/auth/login
             echo "---- login response body ----"
             cat /tmp/login.json
+            echo
+            echo "== Also try HTTPS:443 for comparison (may hit cPanel default vhost if SNI/cert for this hostname isn't set up yet - informational only) =="
+            curl -s -o /dev/null -w 'HTTPS / -> HTTP %{http_code}  content-type: %{content_type}\n' --resolve dokan.kanchantelecom.com:443:127.0.0.1 -k https://dokan.kanchantelecom.com/
+            echo "== Check Apache/LiteSpeed vhost config actually has this subdomain's docroot wired (userdata) =="
+            grep -rl "dokan.kanchantelecom.com" /etc/apache2/conf.d/userdata/ 2>/dev/null | head -5
+            find / -maxdepth 6 -iname "*dokan.kanchantelecom.com*" -path "*userdata*" 2>/dev/null | head -10
+            echo "(end of vhost search - empty output above means no readable vhost conf found at these paths, which is expected on shared hosting without root)"
             echo
             echo "== PHP error log tail (last 40 lines, if present, to catch any silent 500s) =="
             tail -n 40 "$HOME/dokan-laravel/current/storage/logs/laravel.log" 2>/dev/null || echo "(no laravel.log or empty)"
