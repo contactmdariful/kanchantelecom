@@ -1627,3 +1627,49 @@ report-page smoke-testing pass.
 
 **Still to do**: move on to Phase 8 (Android APK via Capacitor), per the
 standing plan in the claude.ai Project doc `claude/continuation-prompt.md`.
+
+## Phase 8 — Capacitor Android scaffold (2026-12-21)
+
+Added the Capacitor Android platform to `dokan-managment` (committed
+there as `d0b3544`): `@capacitor/core`/`@capacitor/cli`/`@capacitor/android`
+installed, `capacitor.config.ts` created (appId `com.kanchantelecom.dokan`,
+appName "Dokan Management", `webDir: dist`), and the generated `android/`
+native project added via `npx cap add android`. The web build this wraps
+was produced with `VITE_API_BASE_URL=https://dokan.kanchantelecom.com`
+(the production domain already named in this repo's `.env.example`) rather
+than `localhost`, since a physical/emulated device can't reach the
+sandbox's local Laravel server.
+
+**This sandbox cannot assemble an actual APK.** A direct
+`./gradlew assembleDebug` run failed immediately at the Gradle-wrapper
+download step: `services.gradle.org` is outside this environment's network
+allowlist (403 from the agent proxy), and even past that, Google's Maven
+repo and the Android SDK component downloads gradle would need next are
+almost certainly outside it too. This is a hard environment limitation,
+not something to work around with a mirror or a manual download — none of
+those hosts are reachable from here.
+
+**To finish this on a machine with Android Studio installed:**
+1. Pull the latest `dokan-managment` `main` (has the `android/` folder and
+   `capacitor.config.ts` already committed).
+2. `npm install`, then `npm run build` with `VITE_API_BASE_URL` set to the
+   real deployed backend URL (confirm it matches wherever `kanchantelecom`
+   actually ends up hosted — `https://dokan.kanchantelecom.com` is this
+   repo's own stated intended domain, but confirm before shipping a real
+   build).
+3. `npx cap sync android` to refresh the native project's copy of `dist/`.
+4. Open `android/` in Android Studio (first open will download the
+   Android SDK/Gradle it needs — this is the part this sandbox can't do).
+5. Build > Build Bundle(s)/APK(s) > Build APK(s) for a debug build, or set
+   up signing for a release build.
+
+Parallel validation (the other half of the originally-planned Phase 8 —
+running the Laravel and Supabase backends side-by-side against the same
+inputs to diff outputs) was reconsidered rather than started: given how
+much of the RPC surface has already been individually verified against
+real/synthetic data with hand-computed expected values (the entire 92-RPC
+backlog, plus the 13-RPC argument-wiring audit, plus the smoke-testing
+passes above), a dedicated parallel-run harness looked like it would
+mostly re-confirm what's already been confirmed, for a large amount of new
+harness-building effort. Noted here rather than silently dropped — revisit
+if a specific RPC's correctness is ever called into question.
