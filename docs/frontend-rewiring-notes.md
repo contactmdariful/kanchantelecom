@@ -1562,6 +1562,36 @@ already correctly wired (several multi-arg, higher-risk ones — e g.
 `repair_variant_colors_for_product`, `update_quick_purchase` — were
 checked individually, not just pattern-matched).
 
+## Frontend smoke testing (2026-12-21, continued) — purchase lifecycle
+
+Smoke-tested the purchase lifecycle end-to-end against synthetic data in
+`ktms_test` (a throwaway shop/product/supplier/account set, cleaned up
+afterward):
+
+1. `create_quick_purchase` — 5 units at ৳80 unit cost, fully paid via one
+   account. Confirmed the purchase posted with `total_amount=400,
+   paid_amount=400, due_amount=0, status=confirmed`, and exactly 5
+   `stock_items` rows were created.
+2. `edit_purchase` — changed `_invoice_no` and `_notes`. Confirmed
+   `invoice_no` updated to the new value while `reference_no` (a
+   separate column `create_quick_purchase` alone sets) was correctly
+   left untouched — not a bug, `edit_purchase` never touches it.
+3. `pur_post_product_return` — returned 2 of the 5 units,
+   `settlement_type: credit_due`. Confirmed the `purchase_returns` row
+   posted (`status=posted, total_amount=160`), one `purchase_return_items`
+   row was created, and the 2 corresponding `stock_items` flipped from
+   `in_stock` to `returned`.
+4. `cancel_purchase` — called against the same (now partially-returned)
+   purchase. Correctly **rejected** with "Cannot cancel: 2 item(s) from
+   this purchase have already been sold or returned" — the real business
+   rule firing as designed, confirming the RPC's argument wiring reaches
+   real logic rather than failing earlier on a missing/garbled argument.
+
+All four RPCs confirmed correctly wired end-to-end. All synthetic rows
+cleaned up afterward.
+
 **Still to do**: continue the broader page-by-page smoke-testing pass
-(purchase creation/edit, a purchase return, other report pages) before moving to
+(other report pages not yet directly exercised: `get_erp_financial_summary`,
+`get_monthly_profit_trend`, `inv_stock_valuation`, `get_account_period_summary`,
+`get_expiry_monitor`/`get_expiry_monitor_summary`) before moving to
 Phase 8 (Android APK via Capacitor).
