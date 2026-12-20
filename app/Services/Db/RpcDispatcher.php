@@ -54,7 +54,7 @@ class RpcDispatcher
 
         try {
             $result = match ($name) {
-                'complete_pos_sale' => app(CompletePosSaleService::class)->run($uid, $args),
+                'complete_pos_sale' => app(CompletePosSaleService::class)->run($uid, $args['_payload'] ?? $args['payload'] ?? $args),
                 'cancel_sale' => app(CancelSaleService::class)->run($uid, $args['_sale_id'] ?? $args['sale_id'] ?? $args['p_sale_id'] ?? null),
                 'edit_sale_financial' => app(EditSaleFinancialService::class)->run(...$this->editSaleFinancialArgs($uid, $args)),
 
