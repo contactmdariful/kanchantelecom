@@ -442,7 +442,43 @@ not found". All test users, the synthetic account/transaction used
 for the guard test, and the resulting audit_logs rows were cleaned
 up afterward.
 
-### RPC backlog (15 of 92 distinct frontend RPC names — NOT yet ported)
+Session update (2026-12-20, later still): ported and live-tested 3
+more - `update_account_balance`, `update_customer_financials`,
+`update_supplier_financials` (80 of 92 now wired). New services:
+`app/Services/Finance/UpdateAccountBalanceService.php`,
+`UpdateCustomerFinancialsService.php`,
+`UpdateSupplierFinancialsService.php`.
+
+`update_account_balance` requires only an active shop and that the
+target account belong to it - no admin/manager role check in the
+original at all, so any active shop member (confirmed with a real
+cashier) can call it. It applies a raw additive delta to
+`current_balance` via a single atomic `UPDATE ... increment`
+(matching the original's single `UPDATE ... RETURNING`, no read-
+modify-write race) and returns the new balance.
+
+`update_customer_financials`/`update_supplier_financials` have no
+active-shop requirement at all in the originals - authorization is
+purely `is_super_admin()` OR `has_shop_role(uid, <row's own
+shop_id>, ['shop_admin'])`, ported via the already-existing
+`Authz::hasShopRole()`. Each argument uses Postgres `COALESCE`
+semantics (a `null` argument leaves that column unchanged, it does
+NOT null it out), reproduced by only including a key in the update
+array when its value is non-null.
+
+Verified live: a real cashier was correctly denied with "Not
+authorized" on both financials RPCs, while `update_account_balance`
+correctly succeeded for that same cashier (no role gate in the
+original); a real shop_admin successfully updated a synthetic
+account's balance (100 to 150 then to 120 across two calls,
+matching 100+50-30), a synthetic customer's `credit_limit` (to
+5000) while leaving `opening_balance` untouched at its original 0
+(the null-argument COALESCE case), and a synthetic supplier's
+`opening_balance` (to 777); a nonexistent id correctly returned
+"Account not found"/"Customer not found"/"Supplier not found" for
+each. All test users and synthetic rows were cleaned up afterward.
+
+### RPC backlog (12 of 92 distinct frontend RPC names — NOT yet ported)
 
 Session update (2026-12-16, later still): ported and live-tested
 `audit_imei_integrity` and `search_imei_diagnostics` (64 of 92 now
@@ -700,8 +736,7 @@ export_stock_movements,
 pur_cancel_return, pur_post_product_return,
 pur_post_return, repair_imei_integrity,
 repair_variant_colors_for_product,
-update_account_balance, update_customer_financials,
-update_purchase_metadata, update_quick_purchase, update_supplier_financials
+update_purchase_metadata, update_quick_purchase
 ```
 
 Most of these are read-only report/admin/audit RPCs (dashboards,

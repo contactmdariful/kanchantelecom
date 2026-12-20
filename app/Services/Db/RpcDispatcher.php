@@ -307,6 +307,22 @@ class RpcDispatcher
                     $uid,
                     $args['_stock_item_id'] ?? $args['stock_item_id'],
                 ),
+                'update_account_balance' => app(\App\Services\Finance\UpdateAccountBalanceService::class)->run(
+                    $uid,
+                    $args['p_account_id'] ?? $args['_account_id'] ?? $args['account_id'],
+                    $args['p_delta'] ?? $args['_delta'] ?? $args['delta'],
+                ),
+                'update_customer_financials' => app(\App\Services\Finance\UpdateCustomerFinancialsService::class)->run(
+                    $uid,
+                    $args['_id'] ?? $args['id'],
+                    $args['_credit_limit'] ?? $args['credit_limit'] ?? null,
+                    $args['_opening_balance'] ?? $args['opening_balance'] ?? null,
+                ),
+                'update_supplier_financials' => app(\App\Services\Finance\UpdateSupplierFinancialsService::class)->run(
+                    $uid,
+                    $args['_id'] ?? $args['id'],
+                    $args['_opening_balance'] ?? $args['opening_balance'] ?? null,
+                ),
                 'resolve_drift_alert' => app(\App\Services\Inventory\ResolveDriftAlertService::class)->run(
                     $uid,
                     $args['_alert_id'] ?? $args['alert_id'],
