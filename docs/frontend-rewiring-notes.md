@@ -225,7 +225,36 @@ Reports services (`MonthlyProfitTrendService`, which uses raw
 `DB::table()` query-builder calls rather than Eloquent models, so
 ShopScope never applies there).
 
-### RPC backlog (26 of 92 distinct frontend RPC names — NOT yet ported)
+Session update (2026-12-20, later still): ported and live-tested 1
+more - `get_executive_dashboard` (67 of 92 now wired). New service
+`app/Services/Admin/ExecutiveDashboardService.php`. Gated to
+super_admin only (`abort(403, 'forbidden')` otherwise, matching the
+original's `RAISE EXCEPTION 'forbidden' USING ERRCODE = '42501'`).
+Because the gate itself requires super_admin, and `ShopScope`
+already bypasses itself for super admins, this RPC needed none of
+the `withoutShopScope()` workarounds from the previous update - the
+only caller who can ever reach the code is already exempt. Built
+entirely on raw `DB::table()` query-builder calls (never Eloquent
+models) to mirror the original SQL literally and sidestep any
+global-scope risk regardless. Reproduces the original's 9-branch
+date-range resolution (`today`/`yesterday`/`last_7`/`last_30`/`mtd`/
+`last_month`/`this_year`/`custom`/default-to-mtd) and its specific
+per-line gross-profit formula (`unit_price - COALESCE(stock_item.
+cost_price, product.purchase_price, 0)) * quantity` - deliberately
+NOT `sale_items.unit_cost`, which exists in the schema but is not
+what the original RPC actually reads.
+
+Verified against real data: authorization correctly denied
+(`{"error":{"message":"forbidden"}}`) for a non-super-admin caller;
+for a super_admin caller with `p_range=custom` over August 2026,
+`range_sales` (৳159,350) matched the already-verified August total
+exactly, and `gross_profit` (৳75,287), `pending_dues` (39),
+`cash_balance` (৳56,330), `bank_balance` (৳395,608), `low_stock_count`
+(434) and `out_of_stock_count` (354) all matched independent raw SQL
+computations exactly; `last_month` with today pinned at 2026-12-20
+correctly resolved to 2026-11-01..2026-11-30.
+
+### RPC backlog (25 of 92 distinct frontend RPC names — NOT yet ported)
 
 Session update (2026-12-16, later still): ported and live-tested
 `audit_imei_integrity` and `search_imei_diagnostics` (64 of 92 now
@@ -482,7 +511,6 @@ audit_account_reconciliation, audit_invoice_integrity,
 create_first_shop, create_quick_purchase, edit_cash_transaction,
 export_stock_movements,
 get_cash_account_reconciliation,
-get_executive_dashboard,
 hard_delete_account, hard_delete_purchase,
 hard_delete_stock_item,
 pur_cancel_return, pur_post_product_return,

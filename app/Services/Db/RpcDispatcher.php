@@ -272,6 +272,12 @@ class RpcDispatcher
                     $args['_to_date'] ?? $args['to_date'] ?? null,
                     $args['_account_id'] ?? $args['account_id'] ?? null,
                 ),
+                'get_executive_dashboard' => app(\App\Services\Admin\ExecutiveDashboardService::class)->run(
+                    $uid,
+                    $args['p_range'] ?? $args['_range'] ?? $args['range'] ?? null,
+                    $args['p_start'] ?? $args['_start'] ?? $args['start'] ?? null,
+                    $args['p_end'] ?? $args['_end'] ?? $args['end'] ?? null,
+                ),
                 'search_imei_diagnostics' => app(\App\Services\Audit\ImeiIntegrityAuditService::class)->searchImei($uid, $args['_imei'] ?? $args['imei'] ?? null),
 
                 'get_account_period_summary' => app(\App\Services\Reports\AccountPeriodSummaryService::class)->run(
