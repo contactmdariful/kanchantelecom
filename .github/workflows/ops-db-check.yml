@@ -1,0 +1,56 @@
+name: Ops - Check production DB state
+
+# Manual, read-only diagnostic: reports row counts + latest timestamps for
+# the production MySQL database on cPanel (the one `deploy.yml` migrates
+# schema into on every push). Does NOT touch Supabase or write anything.
+# Safe to run any time; added to answer "does production have the data,
+# and is it current" without guessing.
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Query production MySQL
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          DB_DATABASE: ${{ secrets.DB_DATABASE }}
+          DB_USERNAME: ${{ secrets.DB_USERNAME }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          envs: DB_DATABASE,DB_USERNAME,DB_PASSWORD
+          script_stop: true
+          script: |
+            echo "== whoami / home =="
+            whoami
+            echo "$HOME"
+            echo "== current release =="
+            readlink -f "$HOME/dokan-laravel/current" || echo "(no current symlink yet)"
+            echo "== document root probe (common locations) =="
+            for d in "$HOME"/public_html "$HOME"/dokan.kanchantelecom.com "$HOME"/*.kanchantelecom.com; do
+              [ -e "$d" ] && echo "exists: $d -> $(readlink -f "$d" 2>/dev/null || echo '(not a symlink)')"
+            done
+            echo "== subdomains known to cPanel (userdata) =="
+            cat "$HOME/.cpanel/datastore/"*subdomains* 2>/dev/null || cat /var/cpanel/userdata/*/main 2>/dev/null | grep -A2 sub_domains || echo "(no readable cPanel userdata from this shell)"
+            echo "== mysql row counts =="
+            mysql -h 127.0.0.1 -u "$DB_USERNAME" -p"$DB_PASSWORD" "$DB_DATABASE" -e "
+              select 'users' t, count(*) n, max(created_at) latest from users
+              union all select 'sales', count(*), max(created_at) from sales
+              union all select 'sale_items', count(*), max(created_at) from sale_items
+              union all select 'transactions', count(*), max(created_at) from transactions
+              union all select 'customers', count(*), max(created_at) from customers
+              union all select 'products', count(*), max(created_at) from products
+              union all select 'expenses', count(*), max(created_at) from expenses
+              union all select 'dues', count(*), max(created_at) from dues
+              union all select 'shops', count(*), max(created_at) from shops
+              union all select 'accounts', count(*), max(created_at) from accounts
+              ;"
+            echo "== migrations table (schema state) =="
+            mysql -h 127.0.0.1 -u "$DB_USERNAME" -p"$DB_PASSWORD" "$DB_DATABASE" -e "select count(*) as migrations_run from migrations;"
