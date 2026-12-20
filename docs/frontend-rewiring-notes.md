@@ -1478,3 +1478,84 @@ Capacitor). If a future session gets a working browser connection to
 this container (or runs on a surface where the built-in browser can
 reach localhost), prefer an actual rendered-page click-through over
 the API-layer approximation used here.
+
+## Frontend smoke testing (2026-12-21, continued) — RpcDispatcher argument-wiring audit
+
+Continued the smoke-testing pass above into a **systematic audit** of
+every RPC the frontend actually calls, after the `get_sale_items_with_cogs`
+bug (and, while smoke-testing POS sale completion, `complete_pos_sale`)
+suggested this bug class (dispatcher arg-name mismatches, and unwrapped
+`_payload` jsonb args) was likely not isolated to those two.
+
+**Method**: fetched all 134 real Postgres function signatures from the
+live Supabase project in one query; wrote a small script to walk the
+frontend's `src/` tree and extract, for every `supabase.rpc("name", {...})`
+call site, the real top-level argument keys actually sent; then
+cross-referenced each of the 85 distinct RPC names against both its real
+Postgres signature and its `RpcDispatcher.php` wiring.
+
+**Thirteen RPCs found mis-wired and fixed this pass** (dispatcher read an
+argument name that neither the real Postgres function nor the frontend
+ever sends, so the field was always null/empty/missing — in several
+cases a hard failure, in several more a silent no-op):
+
+- `complete_pos_sale`, `process_return_exchange` — dispatcher passed the
+  whole `{_payload: {...}}` wrapper straight into a service expecting the
+  already-unwrapped inner object (`_payload` jsonb never unwrapped).
+- `post_cash_transaction`, `post_expense`, `update_expense` — real pg
+  params are `p_`/`_`-prefixed; the PHP services read unprefixed keys;
+  dispatcher passed `$args` raw. Added `postCashTransactionArgs()` /
+  `postExpenseArgs()` normalizers.
+- `get_erp_sales_report` — the existing `SalesSummaryReportService` was
+  built against an entirely fictitious signature and response shape that
+  matched neither the real Postgres function nor `Sales.tsx`'s actual
+  call. Completely rewritten as a faithful raw-SQL CTE port (see the
+  class docblock for the full list of Postgres→MariaDB translations:
+  `FILTER (WHERE..)` → `SUM(CASE WHEN..)`, `jsonb_agg`/`jsonb_build_object`
+  → `JSON_ARRAYAGG`/`JSON_OBJECT`, `NULLS LAST` → `(expr IS NULL), expr`,
+  `EXTRACT(EPOCH..)` → `UNIX_TIMESTAMP`, text columns needing explicit
+  `CAST(.. AS DECIMAL)`).
+- `get_cash_account_reconciliation` — the frontend's one caller
+  (`AccountLedger.tsx`) sends `p_account_id`/`p_from_date`/`p_to_date`, a
+  pre-existing naming mismatch in the React code itself versus the real
+  pg params (`_account_id`/`_date_from`/`_date_to`); dispatcher now
+  accepts all three spellings so the page actually works.
+- `create_personal_ledger_transaction`, `edit_personal_ledger_transaction`
+  — frontend sends the real `p_`-prefixed pg param names, but both
+  services read unprefixed keys; dispatcher passed `$args`/`$payload` raw.
+  Added `personalLedgerArgs()` normalizer.
+- `inv_adjust_stock`, `inv_set_opening_stock`, `mark_item_damaged` — same
+  raw-passthrough bug (frontend sends `_`-prefixed real pg names, services
+  read unprefixed). Added a general-purpose `unprefixedArgs()` helper.
+- `scrap_damaged_item` — dispatcher looked for a nonexistent
+  `_damaged_item_id`; the real pg param (and what the frontend sends) is
+  `_id`.
+- `get_account_opening_balance` — dispatcher looked for a nonexistent
+  `_as_of_date`; the real pg param (and both frontend callers) use `_date`.
+
+All thirteen were verified end-to-end against synthetic data in
+`ktms_test` (opening stock, stock adjustment, damaged-item marking and
+scrapping, personal ledger transaction create/edit, account opening
+balance, and — for `complete_pos_sale` and `get_erp_sales_report` — a
+full POS sale and a real production-mirrored sales report run), with all
+synthetic rows cleaned up afterward. `process_return_exchange`,
+`post_cash_transaction`, `post_expense`, and `update_expense` were fixed
+and confirmed correct by direct code/signature inspection but **not yet
+exercised end-to-end with a live HTTP call** — that remains on the list
+below.
+
+The remaining ~70 RPC names were each individually checked against their
+real Postgres signature and dispatcher wiring during this pass; all were
+already correctly wired (several multi-arg, higher-risk ones — e g.
+`edit_sale_financial`, `edit_purchase`, `collect_sale_due`,
+`collect_customer_bulk_due`, `change_due_collection_account`,
+`change_sale_payment_account`, `reverse_due_collection`,
+`pur_post_product_return`, `pur_list_returns`, `resolve_drift_alert`,
+`repair_variant_colors_for_product`, `update_quick_purchase` — were
+checked individually, not just pattern-matched).
+
+**Still to do**: live-test `process_return_exchange`, `post_cash_transaction`,
+`post_expense`, and `update_expense` end-to-end with synthetic data;
+continue the broader page-by-page smoke-testing pass (purchase
+creation/edit, a purchase return, other report pages) before moving to
+Phase 8 (Android APK via Capacitor).
