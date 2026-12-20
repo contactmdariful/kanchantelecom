@@ -16,14 +16,23 @@ APP_ROOT="$HOME/dokan-laravel"
 SHARED_ENV="$APP_ROOT/shared/.env"
 FULL_DOMAIN="${SUBDOMAIN_LABEL}.${ROOT_DOMAIN}"
 
-echo "== Step 1: subdomain ($FULL_DOMAIN) =="
-EXISTING=$(uapi DomainInfo list_domains --output=json 2>/dev/null | grep -c "\"$FULL_DOMAIN\"")
-if [ "$EXISTING" -gt 0 ]; then
-  echo "Subdomain $FULL_DOMAIN already exists, skipping creation."
+echo "== Step 1: wire existing subdomain ($FULL_DOMAIN) to $APP_ROOT/current/public =="
+DOCROOT_DIR="$HOME/$FULL_DOMAIN"
+if [ -L "$DOCROOT_DIR" ] && [ "$(readlink -f "$DOCROOT_DIR")" = "$(readlink -f "$APP_ROOT/current/public")" ]; then
+  echo "$DOCROOT_DIR is already a symlink pointing at $APP_ROOT/current/public, nothing to do."
+elif [ -L "$DOCROOT_DIR" ]; then
+  echo "$DOCROOT_DIR is a symlink but points elsewhere ($(readlink -f "$DOCROOT_DIR")); re-pointing it."
+  ln -sfn "$APP_ROOT/current/public" "$DOCROOT_DIR"
+elif [ -d "$DOCROOT_DIR" ]; then
+  BACKUP="${DOCROOT_DIR}.bak-$(date +%Y%m%d%H%M%S)"
+  echo "$DOCROOT_DIR is a real directory (not yet wired) - moving it aside to $BACKUP (nothing deleted) and symlinking instead."
+  mv "$DOCROOT_DIR" "$BACKUP"
+  ln -s "$APP_ROOT/current/public" "$DOCROOT_DIR"
 else
-  echo "Creating subdomain $FULL_DOMAIN -> $APP_ROOT/current/public"
-  uapi SubDomain addsubdomain domain="$SUBDOMAIN_LABEL" rootdomain="$ROOT_DOMAIN" dir="dokan-laravel/current/public" --output=jsonpretty
+  echo "ERROR: $DOCROOT_DIR does not exist. This subdomain needs to already be created in cPanel (Domains) before this script can wire it - create it first, pointing it anywhere, then re-run."
+  exit 1
 fi
+ls -la "$DOCROOT_DIR"
 
 echo "== Step 2: Supabase source-DB credentials in persistent .env =="
 if [ ! -f "$SHARED_ENV" ]; then
