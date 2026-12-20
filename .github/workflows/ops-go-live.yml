@@ -67,5 +67,6 @@ jobs:
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
           envs: SUBDOMAIN_LABEL,ROOT_DOMAIN,SUPABASE_DB_URL,SUPABASE_DB_HOST,SUPABASE_DB_PORT,SUPABASE_DB_DATABASE,SUPABASE_DB_USERNAME,SUPABASE_DB_PASSWORD,DB_DATABASE,DB_USERNAME,DB_PASSWORD
+          command_timeout: 45m
           script_stop: true
           script: chmod +x "$HOME/deploy_incoming/go-live.sh" && "$HOME/deploy_incoming/go-live.sh"; st=$?; rm -f "$HOME/deploy_incoming/go-live.sh"; exit $st

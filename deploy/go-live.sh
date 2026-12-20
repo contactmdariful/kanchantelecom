@@ -70,7 +70,7 @@ echo "== Step 3: clear cached config so fresh Supabase env vars are read =="
 php artisan config:clear
 
 echo "== Step 4: dry-run migrate:from-supabase (no writes) =="
-php artisan migrate:from-supabase --dry-run
+php artisan migrate:from-supabase --dry-run --chunk=200
 DRYRUN_STATUS=$?
 if [ $DRYRUN_STATUS -ne 0 ]; then
   echo "ERROR: dry run failed (exit $DRYRUN_STATUS). Not running the real migration. Likely cause: Supabase credentials missing/wrong, or no network from this server to the Supabase Postgres host."
@@ -79,7 +79,7 @@ if [ $DRYRUN_STATUS -ne 0 ]; then
 fi
 
 echo "== Step 5: REAL migrate:from-supabase (idempotent upsert into production MySQL) =="
-php artisan migrate:from-supabase
+php artisan migrate:from-supabase --chunk=200
 REAL_STATUS=$?
 
 echo "== Step 6: re-cache config for normal app traffic =="

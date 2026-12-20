@@ -516,21 +516,50 @@ class MigrateFromSupabase extends Command
         ]);
     }
 
-    protected function columnsOfType(string $table, array $types): array
+    /**
+     * All (table, column, data_type) triples from live Supabase's
+     * information_schema, loaded once per command run and reused for
+     * every table.
+     *
+     * NOTE: this used to read a pre-generated `.schema_raw/columns.txt`
+     * snapshot file instead. That file is (correctly) gitignored, which
+     * means it only ever existed in whichever local sandbox generated it
+     * and was never actually shipped to production - so on a real deploy
+     * `columnsOfType()` silently returned an empty list for every table,
+     * `jsonColumnsFor()`/`dateColumnsFor()`/`dateTimeColumnsFor()` all
+     * came back empty, and every JSON/date/timestamp column on every
+     * table except `users` (which has its own hardcoded Carbon::parse()
+     * calls in copyUsers(), unaffected) went into MySQL unconverted -
+     * caught live during the first real production migration attempt as
+     * `SQLSTATE[22007] Invalid datetime format` on `shops.created_at`,
+     * `accounts.created_at`, `access_denial_logs.occurred_at`, and would
+     * have hit every other table with a date/timestamp/json column too.
+     * Querying live information_schema directly removes the fragile
+     * static-file dependency entirely - this now self-corrects even if
+     * the source schema changes, with no file to regenerate and commit.
+     */
+    protected function allColumnTypes(): array
     {
-        static $raw = null;
-        if ($raw === null) {
-            $path = base_path('.schema_raw/columns.txt');
-            $raw = is_file($path) ? file($path, FILE_IGNORE_NEW_LINES) : [];
+        static $all = null;
+        if ($all === null) {
+            $rows = DB::connection('supabase')->select(
+                "select table_name, column_name, data_type
+                 from information_schema.columns
+                 where table_schema = 'public'"
+            );
+            $all = [];
+            foreach ($rows as $r) {
+                $all[] = [$r->table_name, $r->column_name, $r->data_type];
+            }
         }
 
+        return $all;
+    }
+
+    protected function columnsOfType(string $table, array $types): array
+    {
         $cols = [];
-        foreach ($raw as $line) {
-            $parts = explode('|', $line);
-            if (count($parts) < 3) {
-                continue;
-            }
-            [$t, $c, $type] = $parts;
+        foreach ($this->allColumnTypes() as [$t, $c, $type]) {
             if ($t === $table && in_array($type, $types, true)) {
                 $cols[] = $c;
             }

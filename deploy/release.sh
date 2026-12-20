@@ -99,6 +99,9 @@ fi
 echo "== Running migrations =="
 php artisan migrate --force
 
+echo "== Invalidating cached FK relation map (RelationResolver) in case schema changed =="
+php artisan cache:forget db.foreign_keys || true
+
 echo "== Caching config/routes/views =="
 php artisan config:clear
 php artisan config:cache
