@@ -382,7 +382,27 @@ real cashier-role (non-admin) user was correctly denied with "Not
 allowed". The one real test resolve was reverted and all test users
 cleaned up afterward, leaving the real data exactly as found.
 
-### RPC backlog (19 of 92 distinct frontend RPC names — NOT yet ported)
+Session update (2026-12-20, later still): ported and live-tested 1
+more - `unlock_daily_closing` (74 of 92 now wired). New service
+`app/Services/Finance/UnlockDailyClosingService.php`. Requires an
+active shop context, requires `is_manager()`, and requires the
+closing belong to the caller's own active shop unless the caller is
+super_admin. Deletes the `daily_closings` row and writes an
+`unlock`/`daily_closing` `audit_logs` entry capturing the closing's
+own `closing_no`/`date`/`account_id` BEFORE the delete, matching the
+original's `SELECT * INTO v_row ... DELETE ...` ordering exactly.
+
+Verified against a synthetic throwaway closing row (far-future date,
+real shop/account, cleaned up afterward - never touched a real
+historical closing, since this RPC deletes its target): a cashier
+(non-manager) was correctly denied ("Only managers can unlock
+closings"); a nonexistent id correctly returned "Closing not found";
+a real manager successfully unlocked the synthetic closing, which
+was confirmed actually deleted from `daily_closings` afterward, with
+the audit log row's `details` JSON matching the pre-delete
+`closing_no`/`date`/`account_id` exactly.
+
+### RPC backlog (18 of 92 distinct frontend RPC names — NOT yet ported)
 
 Session update (2026-12-16, later still): ported and live-tested
 `audit_imei_integrity` and `search_imei_diagnostics` (64 of 92 now
@@ -642,7 +662,6 @@ hard_delete_stock_item,
 pur_cancel_return, pur_post_product_return,
 pur_post_return, repair_imei_integrity,
 repair_variant_colors_for_product,
-unlock_daily_closing,
 update_account_balance, update_customer_financials,
 update_purchase_metadata, update_quick_purchase, update_supplier_financials
 ```

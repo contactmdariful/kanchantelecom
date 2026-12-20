@@ -291,6 +291,10 @@ class RpcDispatcher
                 'scan_inventory_drift' => app(\App\Services\Inventory\InventoryDriftScanService::class)->run(
                     $args['p_shop_id'] ?? $args['_shop_id'] ?? $args['shop_id'] ?? null,
                 ),
+                'unlock_daily_closing' => app(\App\Services\Finance\UnlockDailyClosingService::class)->run(
+                    $uid,
+                    $args['_id'] ?? $args['id'],
+                ),
                 'resolve_drift_alert' => app(\App\Services\Inventory\ResolveDriftAlertService::class)->run(
                     $uid,
                     $args['_alert_id'] ?? $args['alert_id'],
