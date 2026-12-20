@@ -422,7 +422,7 @@ class MigrateFromSupabase extends Command
                 'id' => $row->id,
                 'name' => $name,
                 'email' => $row->email,
-                'password' => $row->password,
+                'password' => $this->normalizeBcryptPrefix($row->password),
                 'email_verified_at' => $row->email_verified_at ? Carbon::parse($row->email_verified_at)->format('Y-m-d H:i:s') : null,
                 'created_at' => $row->created_at ? Carbon::parse($row->created_at)->format('Y-m-d H:i:s') : null,
                 'updated_at' => $row->updated_at ? Carbon::parse($row->updated_at)->format('Y-m-d H:i:s') : null,
@@ -436,6 +436,34 @@ class MigrateFromSupabase extends Command
 
         DB::table('users')->upsert($payload, ['id'], array_keys($payload[0]));
         return count($payload);
+    }
+
+    /**
+     * Supabase/Postgres auth.users.encrypted_password hashes come from
+     * pgcrypto's crypt(), which stamps bcrypt hashes with the '$2a$'
+     * variant marker. The bcrypt KDF computation for '$2a$' and '$2y$' is
+     * byte-for-byte identical (only the much older, separately-buggy '$2x$'
+     * variant differs) - crypt()/password_verify() happily verify a '$2a$'
+     * hash - but PHP's password_get_info() specifically reports '$2a$' as
+     * algoName "unknown" (only '$2y$'/'$2b$' are recognised as "bcrypt").
+     * Laravel's Hash::check() calls password_get_info() first and THROWS
+     * ("This password does not use the Bcrypt algorithm") rather than
+     * returning false when it doesn't see "bcrypt" - so every real
+     * migrated user's login was failing with an exception, not just a
+     * wrong-password response. Rewriting only the 4-character prefix
+     * (leaving the salt+hash bytes untouched) keeps the hash verifying
+     * against the exact same original password while making Laravel's
+     * Hash::check() accept it normally.
+     */
+    protected function normalizeBcryptPrefix(?string $hash): ?string
+    {
+        if ($hash === null) {
+            return $hash;
+        }
+        if (str_starts_with($hash, '$2a$') || str_starts_with($hash, '$2b$')) {
+            return '$2y$' . substr($hash, 4);
+        }
+        return $hash;
     }
 
     protected function primaryKeyFor(string $table): string
