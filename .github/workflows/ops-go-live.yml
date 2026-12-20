@@ -1,0 +1,71 @@
+name: Ops - Go live (subdomain + Supabase data sync)
+
+# Manual, one-shot (but safely re-runnable) go-live step:
+#  1. creates/wires a new subdomain to ~/dokan-laravel/current/public
+#  2. syncs ALL current Supabase data into the production MySQL database
+#     (idempotent upsert - safe to run again any time to pick up new data)
+#
+# Required repo secrets beyond the ones deploy.yml already uses:
+#   SUPABASE_DB_URL (or SUPABASE_DB_HOST/PORT/DATABASE/USERNAME/PASSWORD)
+# If these aren't set yet, step 2 fails fast with a clear message (step 1
+# still completes) - add the secrets and re-run.
+#
+# Inputs let the subdomain name be chosen/changed without editing this file.
+
+on:
+  workflow_dispatch:
+    inputs:
+      subdomain_label:
+        description: "Subdomain label (e.g. 'app' for app.kanchantelecom.com)"
+        required: true
+        default: "app"
+      root_domain:
+        description: "Root domain already on the cPanel account"
+        required: true
+        default: "kanchantelecom.com"
+
+jobs:
+  golive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Stage script at workspace root for upload
+        run: cp deploy/go-live.sh go-live.sh
+
+      - name: Upload go-live script
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          source: "go-live.sh"
+          target: "~/deploy_incoming/"
+          overwrite: true
+
+      - name: Run go-live script on server
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          SUBDOMAIN_LABEL: ${{ inputs.subdomain_label }}
+          ROOT_DOMAIN: ${{ inputs.root_domain }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_DB_HOST: ${{ secrets.SUPABASE_DB_HOST }}
+          SUPABASE_DB_PORT: ${{ secrets.SUPABASE_DB_PORT }}
+          SUPABASE_DB_DATABASE: ${{ secrets.SUPABASE_DB_DATABASE }}
+          SUPABASE_DB_USERNAME: ${{ secrets.SUPABASE_DB_USERNAME }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          DB_DATABASE: ${{ secrets.DB_DATABASE }}
+          DB_USERNAME: ${{ secrets.DB_USERNAME }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          envs: SUBDOMAIN_LABEL,ROOT_DOMAIN,SUPABASE_DB_URL,SUPABASE_DB_HOST,SUPABASE_DB_PORT,SUPABASE_DB_DATABASE,SUPABASE_DB_USERNAME,SUPABASE_DB_PASSWORD,DB_DATABASE,DB_USERNAME,DB_PASSWORD
+          script_stop: true
+          script: chmod +x "$HOME/deploy_incoming/go-live.sh" && "$HOME/deploy_incoming/go-live.sh"; st=$?; rm -f "$HOME/deploy_incoming/go-live.sh"; exit $st
