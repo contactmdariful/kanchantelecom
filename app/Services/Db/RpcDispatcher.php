@@ -286,6 +286,8 @@ class RpcDispatcher
                 'stock_reconciliation_report' => app(\App\Services\Inventory\StockReconciliationReportService::class)->run(
                     $args['p_shop_id'] ?? $args['_shop_id'] ?? $args['shop_id'],
                 ),
+                'audit_account_reconciliation' => app(\App\Services\Audit\AccountReconciliationAuditService::class)->run($uid),
+                'audit_invoice_integrity' => app(\App\Services\Audit\InvoiceIntegrityAuditService::class)->run($uid),
                 'search_imei_diagnostics' => app(\App\Services\Audit\ImeiIntegrityAuditService::class)->searchImei($uid, $args['_imei'] ?? $args['imei'] ?? null),
 
                 'get_account_period_summary' => app(\App\Services\Reports\AccountPeriodSummaryService::class)->run(

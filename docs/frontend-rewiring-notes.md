@@ -289,7 +289,38 @@ UNION-based distinct-product-id count. Both tested over HTTP with an
 ordinary (non-super-admin, no-active-shop) caller per this session's
 new testing discipline.
 
-### RPC backlog (23 of 92 distinct frontend RPC names — NOT yet ported)
+Session update (2026-12-20, later still): ported and live-tested 2
+more - `audit_account_reconciliation`, `audit_invoice_integrity` (71
+of 92 now wired). New services
+`app/Services/Audit/AccountReconciliationAuditService.php` and
+`app/Services/Audit/InvoiceIntegrityAuditService.php`. Both are
+scoped to the caller's OWN `current_shop_id()` with NO super_admin
+bypass, unlike most other RPCs - a super_admin with no active shop
+set gets zero rows/all-zero counts here too, since the original's
+`a.shop_id = public.current_shop_id()`/`s.shop_id = public.
+current_shop_id()` never matches a NULL shop_id regardless of role.
+Built on raw `DB::table()` calls specifically so the usual ShopScope
+global scope - which DOES bypass for super_admins - couldn't
+accidentally widen either RPC's result for a super_admin caller
+beyond what the original SQL actually returns them.
+
+Verified against real data with a genuine shop member (an
+active `user_shop_roles` row, not just a `user_active_shop` pointer -
+confirmed live that `Authz::currentShopId()` requires actual
+membership, not merely an active-shop selection, matching its own
+documented behavior): `audit_account_reconciliation` returned 23
+accounts for the real shop (matching a direct `COUNT(*)` with no
+`status='active'` filter, correctly including inactive accounts the
+earlier RPCs exclude), and the bKash Agent account's `active_sum`
+(570) and `active_txn_count` (26) matched independent raw SQL
+exactly; `audit_invoice_integrity` returned `total_sales: 1500`
+matching the shop's real sales count exactly, with all other counts
+correctly zero (every real sale has a well-formed, unique
+`business_invoice_no` and a valid customer link). Both RPCs
+correctly returned the all-zero/empty shape for a caller with no
+active shop.
+
+### RPC backlog (21 of 92 distinct frontend RPC names — NOT yet ported)
 
 Session update (2026-12-16, later still): ported and live-tested
 `audit_imei_integrity` and `search_imei_diagnostics` (64 of 92 now
@@ -542,7 +573,6 @@ crash, so it's obvious in QA exactly what's missing:
 
 ```
 accounts_fresh_start,
-audit_account_reconciliation, audit_invoice_integrity,
 create_first_shop, create_quick_purchase, edit_cash_transaction,
 export_stock_movements,
 hard_delete_account, hard_delete_purchase,
