@@ -163,18 +163,26 @@ class DashboardOverviewService
         $shopId = Authz::currentShopId($uid);
         $today = BdDate::today();
 
-        $accountsQuery = Account::where('status', 'active');
+        // withoutShopScope() on both Account and its transactions() relation:
+        // both models use the BelongsToShop/ShopScope global scope, which
+        // for an authenticated non-super-admin caller with no active shop
+        // forces `whereRaw('1 = 0')` (default-deny) - the opposite of the
+        // original SQL's `v_shop IS NULL OR a.shop_id = v_shop` no-op. Left
+        // in place, that scope would silently zero out this RPC for any
+        // ordinary caller with no active shop, instead of the original's
+        // "every active account across every shop" fallback.
+        $accountsQuery = Account::withoutShopScope()->where('status', 'active');
         if ($shopId !== null) {
             $accountsQuery->where('shop_id', $shopId);
         }
         $accounts = $accountsQuery->orderBy('account_type')->orderBy('name')->get();
 
         return $accounts->map(function (Account $a) use ($today) {
-            $todayInflow = (float) $a->transactions()
+            $todayInflow = (float) $a->transactions()->withoutShopScope()
                 ->where('type', 'credit')->where('status', 'active')->where('date', $today)->sum('amount');
-            $todayOutflow = (float) $a->transactions()
+            $todayOutflow = (float) $a->transactions()->withoutShopScope()
                 ->where('type', 'debit')->where('status', 'active')->where('date', $today)->sum('amount');
-            $lifetimeNet = (float) $a->transactions()->where('status', 'active')->get()
+            $lifetimeNet = (float) $a->transactions()->withoutShopScope()->where('status', 'active')->get()
                 ->sum(fn ($t) => $t->type === 'credit' ? (float) $t->amount : -(float) $t->amount);
             $expectedBalance = (float) ($a->opening_balance ?? 0) + $lifetimeNet;
             $variance = (float) $a->current_balance - $expectedBalance;

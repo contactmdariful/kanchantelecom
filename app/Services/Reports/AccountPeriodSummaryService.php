@@ -10,11 +10,18 @@ use App\Services\Authz;
 /**
  * Faithful port of get_account_period_summary(_account_id, _date_from, _date_to).
  *
- * Two modes:
- * - _account_id given: opening balance for that one account (reuses
- *   AccountStatementService::openingBalance(), already ported/verified
- *   for get_account_opening_balance), plus inflow/outflow from that
- *   account's active transactions in range.
+ * Two modes, BOTH with no shop/ownership check at all in the original
+ * (confirmed via pg_get_functiondef: this function and the
+ * get_account_opening_balance() it delegates to for the single-account
+ * branch have zero auth/shop checks whatsoever):
+ * - _account_id given: opening balance for that one account via
+ *   inlineOpeningBalance() below (NOT AccountStatementService::
+ *   openingBalance(), which was built for get_account_daily_summary - a
+ *   different original function that DOES assert shop ownership; reusing
+ *   it here would wrongly throw for an account outside the caller's
+ *   active shop, or for a caller with no active shop at all, neither of
+ *   which the real get_account_period_summary ever does), plus inflow/
+ *   outflow from that account's active transactions in range.
  * - _account_id null: aggregate across every account in the caller's
  *   active shop (v_shop) - and, faithfully preserving the original's
  *   edge case, if the caller has NO active shop set, v_shop is NULL
@@ -22,22 +29,31 @@ use App\Services\Authz;
  *   becomes a no-op, summing across every account in every shop. That
  *   edge case is reproduced here rather than "fixed" into a stricter
  *   per-shop scope, since it was already the original's own behavior.
+ *
+ * Both branches use withoutShopScope() throughout: Account/Transaction/
+ * DailyClosing all carry the BelongsToShop/ShopScope global scope, which
+ * for an authenticated non-super-admin caller with no active shop forces
+ * a 1=0 filter (default-deny) - the opposite of this RPC's genuinely
+ * unscoped/no-op-on-null-shop original behavior. Left in place, that
+ * scope would silently zero out results for exactly the callers (no
+ * active shop, or querying another shop's account_id) the original
+ * leaves wide open.
  */
 class AccountPeriodSummaryService
 {
     public function run(?string $callerId, ?string $accountId, string $dateFrom, string $dateTo): array
     {
         if ($accountId) {
-            $opening = app(AccountStatementService::class)->openingBalance($callerId, $accountId, $dateFrom);
+            $opening = $this->inlineOpeningBalance($accountId, $dateFrom);
 
-            $inflow = (float) Transaction::where('account_id', $accountId)
+            $inflow = (float) Transaction::withoutShopScope()->where('account_id', $accountId)
                 ->where('status', 'active')
                 ->where('date', '>=', $dateFrom)
                 ->where('date', '<=', $dateTo)
                 ->where('type', 'credit')
                 ->sum('amount');
 
-            $outflow = (float) Transaction::where('account_id', $accountId)
+            $outflow = (float) Transaction::withoutShopScope()->where('account_id', $accountId)
                 ->where('status', 'active')
                 ->where('date', '>=', $dateFrom)
                 ->where('date', '<=', $dateTo)
@@ -46,7 +62,7 @@ class AccountPeriodSummaryService
         } else {
             $shopId = Authz::currentShopId($callerId);
 
-            $accountsQuery = Account::query();
+            $accountsQuery = Account::withoutShopScope();
             if ($shopId !== null) {
                 $accountsQuery->where('shop_id', $shopId);
             }
@@ -57,7 +73,7 @@ class AccountPeriodSummaryService
                 $opening += $this->inlineOpeningBalance($aid, $dateFrom);
             }
 
-            $txQuery = Transaction::query()->whereIn('account_id', $accountIds)
+            $txQuery = Transaction::withoutShopScope()->whereIn('account_id', $accountIds)
                 ->where('status', 'active')
                 ->where('date', '>=', $dateFrom)
                 ->where('date', '<=', $dateTo);
@@ -83,7 +99,7 @@ class AccountPeriodSummaryService
      */
     private function inlineOpeningBalance(string $accountId, string $asOfDate): float
     {
-        $closing = DailyClosing::where('account_id', $accountId)
+        $closing = DailyClosing::withoutShopScope()->where('account_id', $accountId)
             ->where('date', '<', $asOfDate)
             ->orderByDesc('date')
             ->first(['date', 'closing_balance']);
@@ -92,8 +108,8 @@ class AccountPeriodSummaryService
             return (float) $closing->closing_balance;
         }
 
-        $account = Account::find($accountId);
-        $net = (float) Transaction::where('account_id', $accountId)->where('status', 'active')
+        $account = Account::withoutShopScope()->find($accountId);
+        $net = (float) Transaction::withoutShopScope()->where('account_id', $accountId)->where('status', 'active')
             ->where('date', '<', $asOfDate)
             ->get()
             ->sum(fn ($t) => $t->type === 'credit' ? (float) $t->amount : -(float) $t->amount);

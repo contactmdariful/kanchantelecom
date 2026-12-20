@@ -167,7 +167,65 @@ computation exactly; the nullable-shop edge case (caller with no
 `user_active_shop` row) correctly returned all 15 accounts instead
 of throwing.
 
-### RPC backlog (27 of 92 distinct frontend RPC names — NOT yet ported)
+Session update (2026-12-20, later still): ported and live-tested 1
+more - `get_erp_financial_summary` (66 of 92 now wired). New service
+`app/Services/Reports/ErpFinancialSummaryService.php`. Deliberately
+has NO authorization check at all, matching the original exactly
+(any authenticated caller gets the full, org-wide, non-shop-filtered
+aggregate across every confirmed sale and every active transaction
+system-wide).
+
+**Significant bug found and fixed in this RPC and two already-shipped
+ones** (`get_erp_cash_overview`, `get_account_period_summary`):
+every Eloquent model whose table has a shop_id column (Sale,
+Transaction, Account, DailyClosing, etc.) carries a `ShopScope`
+global scope that auto-restricts queries to the caller's active
+shop, and - critically - forces a hard `1=0` (zero rows) for an
+authenticated non-super-admin caller with NO active shop set. That
+default-deny behavior is the right mirror of Postgres RLS for the
+large majority of RPCs (which legitimately scope to the caller's own
+shop), but a handful of RPCs are genuinely org-wide/unscoped in the
+original SQL - no `shop_id` reference at all, or an explicit
+`v_shop IS NULL OR a.shop_id = v_shop` no-op for a shop-less caller.
+For those, the ShopScope silently narrowed (or completely zeroed)
+results no caller of the real Postgres function would ever have
+gotten. All three affected services were fixed to call
+`withoutShopScope()` on every Eloquent query against a shop-scoped
+model (including through relations, e.g. `$account->transactions()
+->withoutShopScope()`). `AccountPeriodSummaryService`'s single-
+account branch had a second, related bug: it reused
+`AccountStatementService::openingBalance()`, which was built for a
+*different* original function (`get_account_daily_summary`) that
+*does* assert shop ownership - wrongly importing that assertion into
+`get_account_period_summary`, whose real delegate
+(`get_account_opening_balance`) has no such check at all. Fixed to
+use the already-existing assertion-free `inlineOpeningBalance()`
+helper for both branches instead.
+
+This was caught because this session's test discipline happened to
+use an ordinary (non-super-admin) caller with no active shop set for
+the very first time on one of these RPCs - every earlier test of
+`get_erp_cash_overview`'s nullable-shop edge case had used a
+super_admin test user, which bypasses ShopScope entirely regardless
+of shop, masking the bug. Re-verified all three RPCs live afterward
+with a genuine ordinary/no-shop caller: `get_erp_financial_summary`
+August-2026 totals (net sale ৳159,350, cash in/out ৳344,538/
+৳336,540) matched independent raw SQL sums exactly; the
+previously-zeroed `get_erp_cash_overview` call now correctly returns
+all 15 real active accounts with the same per-account variance as
+before; `get_account_period_summary`'s single-account branch (which
+previously threw `AuthorizationException` for a no-shop caller) now
+returns real inflow/outflow (৳9,850/৳7,850 for one account in
+August) matching direct SQL exactly, and its aggregate branch
+(৳344,538/৳336,540) matches too. No other already-shipped RPC
+appears to share this exact precondition (most either require/assert
+shop ownership legitimately, or are already super_admin-gated so
+ShopScope never applied in the first place) - audited the other
+Reports services (`MonthlyProfitTrendService`, which uses raw
+`DB::table()` query-builder calls rather than Eloquent models, so
+ShopScope never applies there).
+
+### RPC backlog (26 of 92 distinct frontend RPC names — NOT yet ported)
 
 Session update (2026-12-16, later still): ported and live-tested
 `audit_imei_integrity` and `search_imei_diagnostics` (64 of 92 now
@@ -424,7 +482,7 @@ audit_account_reconciliation, audit_invoice_integrity,
 create_first_shop, create_quick_purchase, edit_cash_transaction,
 export_stock_movements,
 get_cash_account_reconciliation,
-get_erp_financial_summary, get_executive_dashboard,
+get_executive_dashboard,
 hard_delete_account, hard_delete_purchase,
 hard_delete_stock_item,
 pur_cancel_return, pur_post_product_return,

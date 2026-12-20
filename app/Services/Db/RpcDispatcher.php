@@ -267,6 +267,11 @@ class RpcDispatcher
 
                 'audit_imei_integrity' => app(\App\Services\Audit\ImeiIntegrityAuditService::class)->audit($uid),
                 'get_erp_cash_overview' => app(\App\Services\Reports\DashboardOverviewService::class)->erpCashOverview($uid),
+                'get_erp_financial_summary' => app(\App\Services\Reports\ErpFinancialSummaryService::class)->summary(
+                    $args['_from_date'] ?? $args['from_date'] ?? null,
+                    $args['_to_date'] ?? $args['to_date'] ?? null,
+                    $args['_account_id'] ?? $args['account_id'] ?? null,
+                ),
                 'search_imei_diagnostics' => app(\App\Services\Audit\ImeiIntegrityAuditService::class)->searchImei($uid, $args['_imei'] ?? $args['imei'] ?? null),
 
                 'get_account_period_summary' => app(\App\Services\Reports\AccountPeriodSummaryService::class)->run(
