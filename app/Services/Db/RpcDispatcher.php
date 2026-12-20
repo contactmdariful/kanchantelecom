@@ -323,6 +323,11 @@ class RpcDispatcher
                     $args['_id'] ?? $args['id'],
                     $args['_opening_balance'] ?? $args['opening_balance'] ?? null,
                 ),
+                'repair_imei_integrity' => app(\App\Services\Audit\RepairImeiIntegrityService::class)->run(
+                    $uid,
+                    (bool) ($args['_dry_run'] ?? $args['dry_run'] ?? true),
+                    $args['_stock_item_ids'] ?? $args['stock_item_ids'] ?? null,
+                ),
                 'resolve_drift_alert' => app(\App\Services\Inventory\ResolveDriftAlertService::class)->run(
                     $uid,
                     $args['_alert_id'] ?? $args['alert_id'],

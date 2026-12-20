@@ -478,7 +478,59 @@ matching 100+50-30), a synthetic customer's `credit_limit` (to
 "Account not found"/"Customer not found"/"Supplier not found" for
 each. All test users and synthetic rows were cleaned up afterward.
 
-### RPC backlog (12 of 92 distinct frontend RPC names — NOT yet ported)
+Session update (2026-12-20, later still): ported and live-tested 1
+more - `repair_imei_integrity` (81 of 92 now wired). New service:
+`app/Services/Audit/RepairImeiIntegrityService.php`. Requires
+`is_manager()`. Runs the already-ported `audit_imei_integrity()`
+(`ImeiIntegrityAuditService`) and, for each auto-fixable row with a
+product_id (optionally filtered to a caller-supplied
+`_stock_item_ids` list), applies up to three INDEPENDENT fixes - a
+row that's not auto_fixable, or has no product_id, skips ALL fixes
+entirely and goes straight to manual_review (an all-or-nothing gate,
+confirmed live: a synthetic item with both a fixable whitespace
+issue AND a non-auto-fixable digit-format issue got NO fix applied
+at all, exactly matching the original): (1) `imei_with_whitespace`
+strips whitespace/control chars from imei1/imei2; (2) the three
+`status_*` issues are mutually exclusive among themselves
+(elsif-chain) - revert-to-in-stock, mark-as-sold-with-active-sale,
+or attach-existing-sale-id/else-manual-review; (3) a
+`relink_variant_to_color`/`relink_variant_to_active`/
+`restore_color_variant` suggested_action looks up a matching active
+`product_variants` row by (product_id, ram, storage, color) and
+relinks stock_items/sale_items/stock_movements to it, sending the
+row to manual_review (and skipping it from the "applied actions"
+list, matching the original's CONTINUE) when `unit_color` is null.
+
+A genuine inherited bug, deliberately reproduced rather than fixed:
+the original's `v_target_variant` variable is declared ONCE outside
+the whole loop and only reassigned inside the relink branch, so a
+non-relink row's `target_variant_id` in the response silently
+carries over whatever value was left by the most recently processed
+relink row before it - confirmed live (a `trim_imei`-only action
+correctly showed `target_variant_id: null` only because no relink
+had run yet in that request). `color_variant_restores` is also
+dead code in the original (declared, never incremented) and stays
+always 0 here too.
+
+Verified live against entirely synthetic stock items (never the
+real shop's 132 genuinely broken rows, confirmed via an unrestricted
+dry-run first, which made no writes): a real cashier was denied
+"Only managers can repair IMEI data"; a non-auto-fixable row (valid
+`imei_with_whitespace` + invalid-digit-format together) was
+confirmed completely untouched after a non-dry-run apply; a
+status_sold_but_sale_cancelled row was correctly reverted to
+in_stock with sale_id cleared, even though its own suggested_action
+routed it to manual_review for an unrelated reason (null
+unit_color) - confirming the status-fix and relink branches really
+are independent; a pure whitespace-only row (non-IMEI-tracked
+product, so the digit-format check never applies to it) had its
+imei1 actually trimmed in the database; and an archived-variant row
+was successfully relinked to a matching active variant, confirmed
+via direct SQL. All test users, stock items, a synthetic variant
+pair, a synthetic cancelled sale, and the resulting imei_repair
+audit_logs rows were cleaned up afterward.
+
+### RPC backlog (11 of 92 distinct frontend RPC names — NOT yet ported)
 
 Session update (2026-12-16, later still): ported and live-tested
 `audit_imei_integrity` and `search_imei_diagnostics` (64 of 92 now
@@ -734,7 +786,7 @@ accounts_fresh_start,
 create_first_shop, create_quick_purchase, edit_cash_transaction,
 export_stock_movements,
 pur_cancel_return, pur_post_product_return,
-pur_post_return, repair_imei_integrity,
+pur_post_return,
 repair_variant_colors_for_product,
 update_purchase_metadata, update_quick_purchase
 ```
