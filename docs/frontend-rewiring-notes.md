@@ -530,7 +530,50 @@ via direct SQL. All test users, stock items, a synthetic variant
 pair, a synthetic cancelled sale, and the resulting imei_repair
 audit_logs rows were cleaned up afterward.
 
-### RPC backlog (11 of 92 distinct frontend RPC names — NOT yet ported)
+Session update (2026-12-20, later still): ported and live-tested 2
+more - `export_stock_movements`, `update_purchase_metadata` (83 of
+92 now wired). New services:
+`app/Services/Inventory/ExportStockMovementsService.php`,
+`app/Services/Finance/UpdatePurchaseMetadataService.php`.
+
+`export_stock_movements` authorizes against an EXPLICIT `p_shop_id`
+argument, not the caller's own active shop - super_admin OR
+has_shop_role(uid, p_shop_id, ['shop_admin','manager']) - so a
+shop_admin/manager of shop A could export shop B's movements if
+they happen to also hold that role in shop B, matching the original
+exactly. Read-only, built on raw `DB::table()` joins (stock_movements
+/products/stock_items/profiles). Reproduces the original's `cause`
+derivation (COALESCE(reference_type, ILIKE-based guess from
+movement_type)) and its LEAST(GREATEST(p_limit,1),20000) clamp.
+
+`update_purchase_metadata` has no active-shop requirement -
+authorization is super_admin OR Authz::isShopMember() against the
+purchase's own shop (any active role, not just admin/manager), and
+refuses to edit a cancelled purchase. Reproduces a genuine asymmetry
+in the original: `reference_no` uses
+COALESCE(NULLIF(btrim(_reference_no),''), reference_no) - a null OR
+blank/whitespace-only value leaves the column unchanged - while
+`notes` has no such guard at all and is set verbatim, including to
+null, with no COALESCE. Logs an `update_metadata` audit_logs entry
+with old/new values for both fields.
+
+Verified live: `export_stock_movements` - a cashier was denied
+"not_authorized"; a manager's unfiltered call with `p_limit=5`
+returned exactly 5 real rows matching live data; a `p_cause=sale`
+filter returned 6 rows, matching a direct `movement_type LIKE
+'%sale%'` count exactly; `p_limit=0` clamped to 1 row and
+`p_limit=99999` returned all 1500 real rows for the shop (clamped
+to 20000, below which the actual row count governs).
+`update_purchase_metadata` - a cancelled synthetic purchase was
+correctly refused "Cannot edit a cancelled purchase"; a
+whitespace-only `_reference_no` with a null `_notes` left
+`reference_no` untouched while `notes` was nulled out, with the
+audit log's old/new values confirmed exact; a real non-blank
+`_reference_no` with surrounding whitespace was correctly `btrim`-ed
+on write; a nonexistent id correctly returned "Purchase not found".
+All test users and synthetic rows were cleaned up afterward.
+
+### RPC backlog (9 of 92 distinct frontend RPC names — NOT yet ported)
 
 Session update (2026-12-16, later still): ported and live-tested
 `audit_imei_integrity` and `search_imei_diagnostics` (64 of 92 now
@@ -784,11 +827,10 @@ crash, so it's obvious in QA exactly what's missing:
 ```
 accounts_fresh_start,
 create_first_shop, create_quick_purchase, edit_cash_transaction,
-export_stock_movements,
 pur_cancel_return, pur_post_product_return,
 pur_post_return,
 repair_variant_colors_for_product,
-update_purchase_metadata, update_quick_purchase
+update_quick_purchase
 ```
 
 Most of these are read-only report/admin/audit RPCs (dashboards,

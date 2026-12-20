@@ -328,6 +328,20 @@ class RpcDispatcher
                     (bool) ($args['_dry_run'] ?? $args['dry_run'] ?? true),
                     $args['_stock_item_ids'] ?? $args['stock_item_ids'] ?? null,
                 ),
+                'export_stock_movements' => app(\App\Services\Inventory\ExportStockMovementsService::class)->run(
+                    $uid,
+                    $args['p_shop_id'] ?? $args['_shop_id'] ?? $args['shop_id'],
+                    $args['p_from'] ?? $args['_from'] ?? null,
+                    $args['p_to'] ?? $args['_to'] ?? null,
+                    $args['p_cause'] ?? $args['_cause'] ?? null,
+                    isset($args['p_limit']) ? (int) $args['p_limit'] : (isset($args['_limit']) ? (int) $args['_limit'] : null),
+                ),
+                'update_purchase_metadata' => app(\App\Services\Finance\UpdatePurchaseMetadataService::class)->run(
+                    $uid,
+                    $args['_purchase_id'] ?? $args['purchase_id'],
+                    $args['_reference_no'] ?? $args['reference_no'] ?? null,
+                    $args['_notes'] ?? $args['notes'] ?? null,
+                ),
                 'resolve_drift_alert' => app(\App\Services\Inventory\ResolveDriftAlertService::class)->run(
                     $uid,
                     $args['_alert_id'] ?? $args['alert_id'],
