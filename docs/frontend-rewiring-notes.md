@@ -1590,8 +1590,40 @@ afterward):
 All four RPCs confirmed correctly wired end-to-end. All synthetic rows
 cleaned up afterward.
 
-**Still to do**: continue the broader page-by-page smoke-testing pass
-(other report pages not yet directly exercised: `get_erp_financial_summary`,
-`get_monthly_profit_trend`, `inv_stock_valuation`, `get_account_period_summary`,
-`get_expiry_monitor`/`get_expiry_monitor_summary`) before moving to
-Phase 8 (Android APK via Capacitor).
+## Frontend smoke testing (2026-12-21, continued) — remaining report pages
+
+Smoke-tested the six report/query RPCs not yet directly exercised, against
+a fresh throwaway shop/product/account/stock-item set in `ktms_test`:
+
+- `get_erp_financial_summary` — returned plausible-looking aggregate
+  numbers, but they clearly spanned **every shop in the database**, not
+  just the synthetic one. Investigated by pulling the real function's
+  live source (`pg_get_functiondef`): the real Postgres function
+  genuinely has **no `_shop_id` parameter and no shop filter in its body
+  at all** (`FROM public.sales s WHERE s.status = 'confirmed' AND
+  (date range)...`, no `shop_id` anywhere), and is `SECURITY DEFINER`
+  with no caller/role check either. So the cross-shop aggregate is the
+  real, original system's own behavior, not a bug — and
+  `ErpFinancialSummaryService` (built in an earlier session) already
+  has a docblock explicitly calling this out and deliberately using
+  `withoutShopScope()` to preserve it. False alarm, no fix needed.
+- `get_monthly_profit_trend` — my first call omitted `_start_date`
+  (a mistake in the smoke test itself, not the app) and correctly
+  errored; calling it with both `_shop_id` and `_start_date` (as the
+  frontend's `ProfitSummaryReport.tsx` always does) returned the
+  expected 12 monthly buckets, all zero for the empty synthetic shop.
+  (This RPC's frontend call site uses JS object-shorthand property
+  syntax for `_shop_id`, which the audit script's key-extractor missed
+  — a gap in that script, not in the app; worth noting for any future
+  re-run of that audit.)
+- `inv_stock_valuation`, `get_account_period_summary`, `get_expiry_monitor`,
+  `get_expiry_monitor_summary` — all returned correct, shop-scoped
+  results on the first try (1 unit / ৳80 total value; ৳500
+  opening-to-closing balance matching the funded account; empty expiry
+  lists for a shop with no expiry-tracked batches).
+
+All synthetic rows cleaned up afterward. This closes out the planned
+report-page smoke-testing pass.
+
+**Still to do**: move on to Phase 8 (Android APK via Capacitor), per the
+standing plan in the claude.ai Project doc `claude/continuation-prompt.md`.
