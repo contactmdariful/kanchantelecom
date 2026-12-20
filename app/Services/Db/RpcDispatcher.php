@@ -295,6 +295,18 @@ class RpcDispatcher
                     $uid,
                     $args['_id'] ?? $args['id'],
                 ),
+                'hard_delete_account' => app(\App\Services\Finance\HardDeleteAccountService::class)->delete(
+                    $uid,
+                    $args['_account_id'] ?? $args['account_id'],
+                ),
+                'hard_delete_purchase' => app(\App\Services\Finance\HardDeletePurchaseService::class)->delete(
+                    $uid,
+                    $args['_purchase_id'] ?? $args['purchase_id'],
+                ),
+                'hard_delete_stock_item' => app(\App\Services\Finance\HardDeleteStockItemService::class)->delete(
+                    $uid,
+                    $args['_stock_item_id'] ?? $args['stock_item_id'],
+                ),
                 'resolve_drift_alert' => app(\App\Services\Inventory\ResolveDriftAlertService::class)->run(
                     $uid,
                     $args['_alert_id'] ?? $args['alert_id'],

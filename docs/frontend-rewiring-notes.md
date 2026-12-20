@@ -402,7 +402,47 @@ was confirmed actually deleted from `daily_closings` afterward, with
 the audit log row's `details` JSON matching the pre-delete
 `closing_no`/`date`/`account_id` exactly.
 
-### RPC backlog (18 of 92 distinct frontend RPC names — NOT yet ported)
+Session update (2026-12-20, later still): ported and live-tested 3
+more - `hard_delete_account`, `hard_delete_purchase`,
+`hard_delete_stock_item` (77 of 92 now wired). New services:
+`app/Services/Finance/HardDeleteAccountService.php`,
+`HardDeletePurchaseService.php`, `HardDeleteStockItemService.php`.
+All three require an active shop and `Authz::isAdminOrSuper()`
+(confirmed via `pg_get_functiondef` that the original's
+`is_shop_admin_or_super()` is logically identical to
+`is_admin_or_super(_uid)`, which `isAdminOrSuper()` already ports),
+plus an explicit "belongs to a different shop" check against the
+caller's own active shop (no super_admin-crosses-shops exception in
+the originals, unlike `unlock_daily_closing`). Each has its own
+single hard safety guard, reproduced exactly and nothing more:
+`hard_delete_account` refuses if the account still has any
+`transactions` rows (count > 0) but then unconditionally cascades
+deletes through `expenses`/`due_collections`/`installment_payments`/
+`supplier_payments`/`reconciliations`/`daily_closings`/
+`mobile_banking_services` with no row-count check on any of those -
+that asymmetry is the original's own behavior, not a porting gap;
+`hard_delete_purchase` refuses unless `status = 'cancelled'`;
+`hard_delete_stock_item` refuses if `status = 'sold'` but then
+unconditionally cascades through `sale_items`/`stock_movements`.
+Each writes its own `hard_delete` `audit_logs` entry with the
+deleted row's own identifying fields captured before the delete.
+
+Verified live against entirely synthetic rows (a zero-transaction
+account, a cancelled purchase, an in-stock stock item - all created
+and then actually hard-deleted by the RPC, confirmed removed from
+their tables via direct SQL, with each audit log's `details`
+checked against the pre-delete values) plus a synthetic account
+with one synthetic transaction to exercise the transaction-count
+guard without touching any real account (confirmed refused with
+"Cannot delete account with 1 existing transaction(s)..."); a real
+cashier (non-admin) user was correctly denied on all three with
+each RPC's own "Only Shop Admin or Super Admin can permanently
+delete ..." message, and a nonexistent id correctly returned "...
+not found". All test users, the synthetic account/transaction used
+for the guard test, and the resulting audit_logs rows were cleaned
+up afterward.
+
+### RPC backlog (15 of 92 distinct frontend RPC names — NOT yet ported)
 
 Session update (2026-12-16, later still): ported and live-tested
 `audit_imei_integrity` and `search_imei_diagnostics` (64 of 92 now
@@ -657,8 +697,6 @@ crash, so it's obvious in QA exactly what's missing:
 accounts_fresh_start,
 create_first_shop, create_quick_purchase, edit_cash_transaction,
 export_stock_movements,
-hard_delete_account, hard_delete_purchase,
-hard_delete_stock_item,
 pur_cancel_return, pur_post_product_return,
 pur_post_return, repair_imei_integrity,
 repair_variant_colors_for_product,
