@@ -320,7 +320,69 @@ correctly zero (every real sale has a well-formed, unique
 correctly returned the all-zero/empty shape for a caller with no
 active shop.
 
-### RPC backlog (21 of 92 distinct frontend RPC names — NOT yet ported)
+Session update (2026-12-20, later still): ported and live-tested 2
+more (the first mutating RPCs ported this session) -
+`scan_inventory_drift`, `resolve_drift_alert` (73 of 92 now wired).
+New services `app/Services/Inventory/InventoryDriftScanService.php`
+and `app/Services/Inventory/ResolveDriftAlertService.php`.
+
+**Schema divergence found**: the original's upsert relies on a
+Postgres PARTIAL unique index
+(`ON CONFLICT (shop_id, product_id) WHERE resolved_at IS NULL` -
+"at most one *unresolved* alert per product, any number of resolved
+historical ones"). The migrated MySQL table has NO such constraint
+at all (confirmed via `SHOW CREATE TABLE` - MySQL has no partial/
+filtered unique index equivalent, and the migration simply dropped
+it). Reproduced the intended semantics manually: for each
+(shop_id, product_id) with a nonzero delta, update the existing
+unresolved alert if one exists, else insert a new one, all inside a
+single `DB::transaction()`.
+
+**Genuine pre-existing bug found and faithfully preserved (not
+fixed)**: `sale_items.product_id` is nullable in BOTH the original
+Postgres schema and this migration (for extra line items - fees,
+discounts, labor charges not tied to a real product), while
+`inventory_drift_alerts.product_id` is NOT NULL in both schemas too
+(confirmed via `information_schema` on the live Supabase project).
+The original's `sold` CTE groups by `(shop_id, product_id)` with no
+`IS NOT NULL` filter, so for any shop with confirmed sales that
+include NULL-product-id line items, the original function's own
+INSERT would violate its own NOT NULL constraint identically - not a
+porting divergence, a real dormant bug in the original production
+function. The real shop in `ktms_test` has 422 such sale_items; the
+port was NOT given a `whereNotNull('product_id')` workaround the
+original lacks, so it throws the equivalent MySQL constraint-
+violation error when scanning this shop's real data, exactly
+matching what the original would do.
+
+Verified thoroughly: isolated and called the private metrics-
+computation method directly via reflection first, confirming it
+correctly computes 488 rows (487 real products + exactly one
+NULL-product_id aggregate row, sold_qty 421) with no errors of its
+own - the crash is purely at the INSERT step, precisely where the
+original would also crash. Independently recomputed one real
+product's drift metrics by hand (received 2, sold 0, damaged 1,
+returned 0 → expected 1, actual 0, delta -1) before running the live
+scan, to have a hand-checked expectation ready. Ran the live HTTP
+scan against the real shop and confirmed it throws the expected
+error, and confirmed the surrounding `DB::transaction()` rolled back
+every already-processed upsert from that run with zero partial
+writes (checked all 5 pre-existing real alert rows' `updated_at`
+timestamps were untouched afterward) - exactly as a single failing
+statement inside a Postgres plpgsql function body would also abort
+the whole transaction. `resolve_drift_alert` was verified
+independently of the scan (it operates on existing alert rows, not
+affected by the scan bug): a real unresolved alert was resolved
+successfully (`resolved_at`/`resolved_by`/`resolve_note` set
+correctly), re-resolving the same now-resolved alert was confirmed
+to be a true no-op (the second call's note was NOT applied, matching
+the original's `WHERE ... AND resolved_at IS NULL` guard), a
+nonexistent alert id correctly returned "Alert not found", and a
+real cashier-role (non-admin) user was correctly denied with "Not
+allowed". The one real test resolve was reverted and all test users
+cleaned up afterward, leaving the real data exactly as found.
+
+### RPC backlog (19 of 92 distinct frontend RPC names — NOT yet ported)
 
 Session update (2026-12-16, later still): ported and live-tested
 `audit_imei_integrity` and `search_imei_diagnostics` (64 of 92 now
@@ -579,8 +641,7 @@ hard_delete_account, hard_delete_purchase,
 hard_delete_stock_item,
 pur_cancel_return, pur_post_product_return,
 pur_post_return, repair_imei_integrity,
-repair_variant_colors_for_product, resolve_drift_alert,
-scan_inventory_drift,
+repair_variant_colors_for_product,
 unlock_daily_closing,
 update_account_balance, update_customer_financials,
 update_purchase_metadata, update_quick_purchase, update_supplier_financials
