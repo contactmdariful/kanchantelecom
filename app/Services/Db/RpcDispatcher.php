@@ -105,20 +105,24 @@ class RpcDispatcher
                     $args['_reason'] ?? $args['reason'] ?? null,
                 ),
 
-                'inv_adjust_stock' => app(InvAdjustStockService::class)->run($uid, $shopId, $args),
-                'inv_set_opening_stock' => app(InvSetOpeningStockService::class)->run($uid, $shopId, $args),
-                'mark_item_damaged' => app(MarkItemDamagedService::class)->run($uid, $shopId, $args),
+                'inv_adjust_stock' => app(InvAdjustStockService::class)->run($uid, $shopId, $this->unprefixedArgs($args, ['product_id', 'direction', 'reason', 'quantity', 'unit_cost', 'notes'])),
+                'inv_set_opening_stock' => app(InvSetOpeningStockService::class)->run($uid, $shopId, $this->unprefixedArgs($args, ['product_id', 'quantity', 'unit_cost', 'opening_date', 'notes'])),
+                'mark_item_damaged' => app(MarkItemDamagedService::class)->run($uid, $shopId, $this->unprefixedArgs($args, ['stock_item_id', 'reason', 'estimated_loss', 'scrap_value', 'notes'])),
+                // Real Postgres signature is scrap_damaged_item(_id, _stock_item_id,
+                // _scrap_value) -- _id is the damaged_items row id, matching what
+                // the frontend actually sends (src/hooks/useDamagedItems.ts); the
+                // dispatcher previously looked for a nonexistent _damaged_item_id.
                 'scrap_damaged_item' => app(ScrapDamagedItemService::class)->run(
                     $uid,
                     $shopId,
-                    $args['_damaged_item_id'] ?? $args['damaged_item_id'],
+                    $args['_id'] ?? $args['_damaged_item_id'] ?? $args['damaged_item_id'] ?? $args['id'],
                     $args['_stock_item_id'] ?? $args['stock_item_id'],
                     isset($args['_scrap_value']) ? (float) $args['_scrap_value'] : (isset($args['scrap_value']) ? (float) $args['scrap_value'] : null),
                 ),
 
-                'create_personal_ledger_transaction' => app(CreatePersonalLedgerTransactionService::class)->run($uid, $shopId, $args),
+                'create_personal_ledger_transaction' => app(CreatePersonalLedgerTransactionService::class)->run($uid, $shopId, $this->personalLedgerArgs($args)),
                 'edit_personal_ledger_transaction' => app(EditPersonalLedgerTransactionService::class)->run(
-                    $uid, $shopId, $args['_transaction_id'] ?? $args['transaction_id'], $args,
+                    $uid, $shopId, $args['p_transaction_id'] ?? $args['_transaction_id'] ?? $args['transaction_id'], $this->personalLedgerArgs($args),
                 ),
                 'void_personal_ledger_transaction' => app(VoidPersonalLedgerTransactionService::class)->run(
                     $uid,
@@ -278,10 +282,15 @@ class RpcDispatcher
                     $args['p_start'] ?? $args['_start'] ?? $args['start'] ?? null,
                     $args['p_end'] ?? $args['_end'] ?? $args['end'] ?? null,
                 ),
+                // Real Postgres params are _account_id/_date_from/_date_to, but the
+                // frontend's one caller (src/pages/AccountLedger.tsx) sends
+                // p_account_id/p_from_date/p_to_date -- a pre-existing naming
+                // mismatch in the React code itself (predates this port), so accept
+                // all three spellings rather than leave the page broken.
                 'get_cash_account_reconciliation' => app(\App\Services\Reports\CashAccountReconciliationService::class)->run(
-                    $args['_account_id'] ?? $args['account_id'],
-                    $args['_date_from'] ?? $args['date_from'],
-                    $args['_date_to'] ?? $args['date_to'],
+                    $args['p_account_id'] ?? $args['_account_id'] ?? $args['account_id'],
+                    $args['p_from_date'] ?? $args['_date_from'] ?? $args['date_from'],
+                    $args['p_to_date'] ?? $args['_date_to'] ?? $args['date_to'],
                 ),
                 'stock_reconciliation_report' => app(\App\Services\Inventory\StockReconciliationReportService::class)->run(
                     $args['p_shop_id'] ?? $args['_shop_id'] ?? $args['shop_id'],
@@ -435,10 +444,14 @@ class RpcDispatcher
                     $args['_from_date'] ?? $args['from_date'],
                     $args['_to_date'] ?? $args['to_date'],
                 ),
+                // Real Postgres signature is get_account_opening_balance(_account_id,
+                // _date), matching what both frontend callers send
+                // (src/hooks/useOpeningBalance.ts, AccountReconciliationReport.tsx);
+                // the dispatcher previously looked for a nonexistent _as_of_date.
                 'get_account_opening_balance' => app(AccountStatementService::class)->openingBalance(
                     $uid,
                     $args['_account_id'] ?? $args['account_id'],
-                    $args['_as_of_date'] ?? $args['as_of_date'],
+                    $args['_date'] ?? $args['_as_of_date'] ?? $args['as_of_date'] ?? $args['date'],
                 ),
                 'get_account_daily_summary' => app(AccountStatementService::class)->dailySummary(
                     $uid,
@@ -465,6 +478,46 @@ class RpcDispatcher
      * PostCashTransactionService::run() reads unprefixed keys
      * (kind/account_id/amount/...). Normalize here rather than in the service.
      */
+    /**
+     * create_personal_ledger_transaction/edit_personal_ledger_transaction's
+     * real Postgres parameters are p_person_id/p_transaction_type/p_amount/
+     * p_account_id/p_payment_method/p_purpose/p_notes/p_date/p_created_by,
+     * and that is exactly what the frontend sends (src/hooks/usePersonalLedger.ts)
+     * -- but both services read unprefixed keys.
+     */
+    protected function personalLedgerArgs(array $args): array
+    {
+        $g = fn ($k, $def = null) => $args["p_{$k}"] ?? $args["_{$k}"] ?? $args[$k] ?? $def;
+
+        return [
+            'person_id' => $g('person_id'),
+            'transaction_type' => $g('transaction_type'),
+            'amount' => $g('amount'),
+            'account_id' => $g('account_id'),
+            'payment_method' => $g('payment_method'),
+            'purpose' => $g('purpose'),
+            'notes' => $g('notes'),
+            'date' => $g('date'),
+            'created_by' => $g('created_by'),
+        ];
+    }
+
+    /**
+     * General-purpose helper for RPCs whose real Postgres parameters are
+     * `_`-prefixed and whose service reads the same keys unprefixed. Used by
+     * inv_adjust_stock/inv_set_opening_stock, whose frontend callers
+     * (src/hooks/useInventory.ts) send exactly the real pg param names.
+     */
+    protected function unprefixedArgs(array $args, array $keys): array
+    {
+        $out = [];
+        foreach ($keys as $k) {
+            $out[$k] = $args["_{$k}"] ?? $args[$k] ?? null;
+        }
+
+        return $out;
+    }
+
     protected function postCashTransactionArgs(array $args): array
     {
         $g = fn ($k, $def = null) => $args["p_{$k}"] ?? $args["_{$k}"] ?? $args[$k] ?? $def;
