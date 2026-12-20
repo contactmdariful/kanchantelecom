@@ -1006,17 +1006,104 @@ Calling any of the names below returns a clean `{"error": {"code":
 crash, so it's obvious in QA exactly what's missing:
 
 ```
-pur_cancel_return, pur_post_product_return,
-pur_post_return,
 repair_variant_colors_for_product
 ```
 
-All 6 remaining are mutating purchase-flow RPCs (quick-purchase
-create/update, the purchase-return post/cancel family, and the
-variant-color repair) and will need the same careful "faithful port
-with balance-recompute/stock-recompute semantics" treatment as the
-86 already-ported RPCs — these should **not** be treated as quick
-wins.
+Session update (2026-12-20, later still): ported and live-tested
+`pur_post_return`, `pur_cancel_return`, and `pur_post_product_return`
+(91 of 92 RPCs now ported — only `repair_variant_colors_for_product`
+remains). New services: `app/Services/Purchasing/PurPostReturnService.php`,
+`app/Services/Purchasing/PurCancelReturnService.php`,
+`app/Services/Purchasing/PurPostProductReturnService.php`, and a small
+shared `app/Services/Purchasing/PurNextNumberService.php` (port of
+`pur_next_number()`, used by both of the post-return services so the
+`pur_number_counters` upsert logic isn't duplicated a third time).
+
+`pur_post_return` disambiguation: the live Postgres schema actually
+has TWO overloads of this function (5-arg and a newer 6-arg one adding
+an optional `_purchase_id`). Grepping the frontend repo
+(`dokan-managment`, `src/components/inventory/ReturnBatchDialog.tsx`
+and `src/hooks/usePurchasing.ts`) confirms every call site passes
+exactly the 5-key argument shape and never `_purchase_id` — Postgres's
+overload resolution picks the candidate needing the fewest defaulted
+parameters for a named-argument call, so a 5-key call always resolves
+to the simpler overload. Only that one was ported; the 6-arg overload
+is unreachable from the actual frontend and was left alone.
+
+`pur_cancel_return` reverses a posted return: restores returned
+stock_items to `in_stock` (but only ones still in `returned` status —
+a unit already moved on some other way is silently skipped, matching
+the original's own guard, not "fixed" into an error), logs a
+`purchase_return_reversal` movement for each regardless, deletes any
+untouched replacement stock_items outright (refusing the whole cancel
+if any replacement unit was already sold/moved — exactly like the
+original's EXISTS guard), reverses any cash refund via a brand-new
+debit `Transaction` (never voiding/touching the original credit
+transaction — matching the original exactly), and appends `_reason`
+to the return's existing `reason` text rather than replacing it
+(`COALESCE(reason,'') || COALESCE(' | Cancelled: ' || _reason, '')`,
+including that a NULL reason appends nothing at all).
+
+`pur_post_product_return` is the larger "customer-facing" return flow:
+validates returnable quantity (purchased so far from this supplier
+minus already-posted returns for this supplier/product), picks stock
+to return either from explicit `stock_item_ids` (no supplier check at
+all — the caller named exact units) or by auto-picking the oldest
+in-stock units from purchases of THIS supplier (an asymmetry in the
+original, reproduced exactly, not reconciled), creates any replacement
+stock (bulk or IMEI/serial-entry), and settles the net
+return-value-minus-replacement-value either as supplier credit, a cash
+refund (capped by the supplier's pre-existing outstanding payable
+unless the caller explicitly asks for more), or a negative credit (the
+shop owes the supplier) when the replacement is worth more. Reproduced
+faithfully: replacement stock_items never get `warranty_start_date`/
+`warranty_end_date` set regardless of the product's
+`warranty_duration_months` (confirmed directly from the fetched
+source — a real difference from `create_quick_purchase`/
+`update_quick_purchase`, which do set warranty defaults on their own
+tracked entries), and a `purchase_return_items` row only ever stores
+ONE representative `stock_item_id` even when its `quantity` is greater
+than 1 (all picked units still get their own `stock_movements` row and
+status flip — just not their own individual reference on the return
+line). Idempotency uses the same explicit check-then-return pattern
+(and carries the same disclosed, inherited missing-unique-index
+caveat) as `create_quick_purchase`.
+
+Live-verified against a dedicated synthetic shop (a supplier, a
+quantity-tracked product, an IMEI-tracked product, a pre-existing
+purchase with 10 bulk + 3 IMEI in-stock units, and a cash account):
+`pur_post_product_return` correctly computed return/replacement/net
+values for a plain credit_due return, a cash_refund return (account
+balance recomputed via the Transaction-event chain, confirmed via
+SQL), an explicit-`stock_item_ids` IMEI return, a replacement line
+with IMEI entries (confirming the negative-credit "shop owes supplier"
+math and the no-warranty-fields behavior), the over-quantity guard,
+and the invalid-condition guard; cashier (non-manager/admin) access
+was correctly refused. `pur_cancel_return` correctly reversed a posted
+cash-refund return (stock restored, a new debit transaction added
+without touching the original credit transaction, account balance back
+to its pre-refund value, reason text appended) and correctly refused a
+second cancel of an already-cancelled return and a nonexistent return
+id. `pur_post_return` (tested with `allow_negative_stock` temporarily
+enabled on the test product, since this RPC's ledger-based flow needs
+prior ledger history that this quick synthetic setup didn't seed)
+correctly recorded an `inventory_ledger` movement, a
+`purchase_return_items` row with its `ledger_id`, and decremented
+`supplier_purchase_balances.purchase_total`; empty-items and
+non-manager-access guards were also verified. All synthetic data
+(shop, users, roles, tokens, supplier, products, accounts, purchase,
+purchase_items, stock_items, stock_movements, purchase_returns/items/
+replacements, inventory_ledger, supplier_purchase_balances,
+transactions, audit_logs, rpc_error_logs) was deleted afterward,
+confirmed via direct SQL counts.
+
+The one remaining RPC, `repair_variant_colors_for_product`, is an
+extremely large, multi-step function (variant_groups, cross-table
+color-sourcing from product_variants/stock_items/sale_items/
+stock_movements, dry-run preview JSON, relinks across 4 tables per
+color group) whose full source was already fetched earlier in this
+project's effort; it is deliberately left for a dedicated, carefully-
+verified pass rather than rushed through here.
 
 ## Major scope discovery (2026-12-16): Supabase Edge Functions
 

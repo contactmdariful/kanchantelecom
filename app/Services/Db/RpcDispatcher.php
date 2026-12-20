@@ -374,6 +374,23 @@ class RpcDispatcher
                     $args['_purchase_id'] ?? $args['purchase_id'],
                     $args['_payload'] ?? $args['payload'] ?? [],
                 ),
+                'pur_post_return' => app(\App\Services\Purchasing\PurPostReturnService::class)->run(
+                    $uid,
+                    $args['_shop_id'] ?? $args['shop_id'],
+                    $args['_supplier_id'] ?? $args['supplier_id'],
+                    $args['_grn_id'] ?? $args['grn_id'] ?? null,
+                    $args['_reason'] ?? $args['reason'] ?? null,
+                    $args['_items'] ?? $args['items'] ?? [],
+                ),
+                'pur_cancel_return' => app(\App\Services\Purchasing\PurCancelReturnService::class)->run(
+                    $uid,
+                    $args['_return_id'] ?? $args['return_id'],
+                    $args['_reason'] ?? $args['reason'] ?? null,
+                ),
+                'pur_post_product_return' => app(\App\Services\Purchasing\PurPostProductReturnService::class)->run(
+                    $uid,
+                    $args['_payload'] ?? $args['payload'] ?? [],
+                ),
                 'resolve_drift_alert' => app(\App\Services\Inventory\ResolveDriftAlertService::class)->run(
                     $uid,
                     $args['_alert_id'] ?? $args['alert_id'],
