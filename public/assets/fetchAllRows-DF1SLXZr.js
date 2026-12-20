@@ -1,0 +1,1 @@
+async function e(a,r=1e3){const o=[];for(let t=0;;t++){const{data:c,error:n}=await a().range(t*r,t*r+r-1);if(n)throw new Error(n.message);const s=c??[];if(o.push(...s),s.length<r)break}return o}export{e as f};
