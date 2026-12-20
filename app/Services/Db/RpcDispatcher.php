@@ -90,15 +90,15 @@ class RpcDispatcher
                     $args['_reason'] ?? $args['reason'] ?? null,
                 ),
 
-                'post_cash_transaction' => app(PostCashTransactionService::class)->run($uid, $args),
+                'post_cash_transaction' => app(PostCashTransactionService::class)->run($uid, $this->postCashTransactionArgs($args)),
                 'void_cash_transaction' => app(VoidCashTransactionService::class)->run(
                     $uid,
                     $args['_transaction_id'] ?? $args['transaction_id'],
                     $args['_reason'] ?? $args['reason'],
                 ),
 
-                'post_expense' => app(PostExpenseService::class)->run($uid, $args),
-                'update_expense' => app(UpdateExpenseService::class)->run($uid, $args['_expense_id'] ?? $args['expense_id'], $args),
+                'post_expense' => app(PostExpenseService::class)->run($uid, $this->postExpenseArgs($args)),
+                'update_expense' => app(UpdateExpenseService::class)->run($uid, $args['_expense_id'] ?? $args['expense_id'], $this->postExpenseArgs($args)),
                 'void_expense' => app(VoidExpenseService::class)->run(
                     $uid,
                     $args['_expense_id'] ?? $args['expense_id'],
@@ -131,7 +131,7 @@ class RpcDispatcher
                 'cancel_purchase' => app(CancelPurchaseService::class)->run($uid, $args['_purchase_id'] ?? $args['purchase_id']),
                 'edit_purchase' => app(EditPurchaseService::class)->run(...$this->editPurchaseArgs($uid, $args)),
 
-                'process_return_exchange' => app(ProcessReturnExchangeService::class)->run($uid, $args),
+                'process_return_exchange' => app(ProcessReturnExchangeService::class)->run($uid, $args['_payload'] ?? $args['payload'] ?? $args),
                 'void_return_exchange' => app(VoidReturnExchangeService::class)->run(
                     $uid,
                     $args['_return_id'] ?? $args['return_id'],
@@ -428,7 +428,7 @@ class RpcDispatcher
                     (int) ($args['_offset'] ?? $args['offset'] ?? 0),
                 ),
 
-                'get_erp_sales_report' => app(SalesSummaryReportService::class)->run($uid, $args),
+                'get_erp_sales_report' => app(SalesSummaryReportService::class)->run($uid, $this->erpSalesReportArgs($args)),
                 'get_sale_items_with_cogs' => app(ProfitSummaryReportService::class)->saleItemsWithCogs(
                     $uid,
                     $args['_shop_id'] ?? $args['shop_id'],
@@ -456,6 +456,75 @@ class RpcDispatcher
         } catch (\Throwable $e) {
             return ['data' => null, 'error' => ['message' => $e->getMessage()], 'status' => 422];
         }
+    }
+
+    /**
+     * post_cash_transaction's real Postgres parameters are p_kind/p_account_id/
+     * p_amount/p_counter_account_id/p_date/p_note, and that is exactly what the
+     * frontend sends (src/hooks/useCashTransactions.ts) -- but
+     * PostCashTransactionService::run() reads unprefixed keys
+     * (kind/account_id/amount/...). Normalize here rather than in the service.
+     */
+    protected function postCashTransactionArgs(array $args): array
+    {
+        $g = fn ($k, $def = null) => $args["p_{$k}"] ?? $args["_{$k}"] ?? $args[$k] ?? $def;
+
+        return [
+            'kind' => $g('kind'),
+            'account_id' => $g('account_id'),
+            'amount' => $g('amount'),
+            'counter_account_id' => $g('counter_account_id'),
+            'date' => $g('date'),
+            'note' => $g('note'),
+        ];
+    }
+
+    /**
+     * post_expense/update_expense's real Postgres parameters are
+     * _category/_amount/_date/_account_id/_note (see src/hooks/useExpenses.ts),
+     * but PostExpenseService/UpdateExpenseService read unprefixed keys.
+     */
+    protected function postExpenseArgs(array $args): array
+    {
+        $g = fn ($k, $def = null) => $args["_{$k}"] ?? $args[$k] ?? $def;
+
+        return [
+            'category' => $g('category'),
+            'amount' => $g('amount'),
+            'date' => $g('date'),
+            'account_id' => $g('account_id'),
+            'note' => $g('note'),
+        ];
+    }
+
+    /**
+     * get_erp_sales_report's real Postgres parameters are
+     * _shop_id/_from_date/_to_date/_customer_id/_user_id/_category_id/
+     * _product_type/_product_id/_payment_status/_invoice_status/_search/
+     * _limit/_offset/_sort_col/_sort_dir (see src/pages/Sales.tsx), but
+     * SalesSummaryReportService reads unprefixed keys.
+     */
+    protected function erpSalesReportArgs(array $args): array
+    {
+        $g = fn ($k, $def = null) => $args["_{$k}"] ?? $args[$k] ?? $def;
+
+        return [
+            'shop_id' => $g('shop_id'),
+            'from_date' => $g('from_date'),
+            'to_date' => $g('to_date'),
+            'customer_id' => $g('customer_id'),
+            'user_id' => $g('user_id'),
+            'category_id' => $g('category_id'),
+            'product_type' => $g('product_type', 'all'),
+            'product_id' => $g('product_id'),
+            'payment_status' => $g('payment_status', 'all'),
+            'invoice_status' => $g('invoice_status', 'all'),
+            'search' => $g('search'),
+            'limit' => $g('limit', 50),
+            'offset' => $g('offset', 0),
+            'sort_col' => $g('sort_col', 'date'),
+            'sort_dir' => $g('sort_dir', 'desc'),
+        ];
     }
 
     protected function editSaleFinancialArgs(?string $uid, array $args): array
