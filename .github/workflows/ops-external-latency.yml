@@ -1,0 +1,26 @@
+name: Ops - External HTTPS latency check (from GitHub runner, not the server)
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Timing
+        run: |
+          echo "== Page load timing =="
+          curl -s -o /dev/null -w "DNS: %{time_namelookup}s | Connect: %{time_connect}s | TLS: %{time_appconnect}s | TTFB: %{time_starttransfer}s | Total: %{time_total}s | HTTP: %{http_code} | Protocol: %{http_version}\n" https://dokan.kanchantelecom.com/
+          echo "== Compression / caching headers =="
+          curl -sI -H "Accept-Encoding: gzip, br" https://dokan.kanchantelecom.com/ | grep -iE "content-encoding|server|cache-control|content-type"
+          echo "== Static asset (JS bundle) timing + compression =="
+          ASSET=$(curl -s https://dokan.kanchantelecom.com/ | grep -oE '/assets/index[A-Za-z0-9_.-]*\.js' | head -1)
+          echo "asset: $ASSET"
+          curl -s -o /dev/null -w "Total: %{time_total}s | size_download: %{size_download} bytes | HTTP: %{http_code}\n" -H "Accept-Encoding: gzip, br" "https://dokan.kanchantelecom.com${ASSET}"
+          curl -sI -H "Accept-Encoding: gzip, br" "https://dokan.kanchantelecom.com${ASSET}" | grep -iE "content-encoding|content-length|cache-control"
+          echo "== API endpoint timing (real login attempt, wrong password) =="
+          for i in 1 2 3; do
+            curl -s -o /dev/null -w "attempt $i: Total: %{time_total}s | TTFB: %{time_starttransfer}s | HTTP: %{http_code}\n" -X POST https://dokan.kanchantelecom.com/api/auth/login -H 'Content-Type: application/json' -d '{"email":"x@x.com","password":"wrong"}'
+          done
+          echo "== Repeat page load (keep-alive / connection reuse) =="
+          curl -s -o /dev/null -w "Total: %{time_total}s\n" https://dokan.kanchantelecom.com/ https://dokan.kanchantelecom.com/
