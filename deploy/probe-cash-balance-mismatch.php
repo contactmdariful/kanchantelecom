@@ -28,7 +28,7 @@ out('account_shop_id', $acc->shop_id);
 
 $todays = Transaction::withoutShopScope()->where('account_id', $acc->id)
     ->where('status', 'active')->where('date', $today)
-    ->get(['id', 'shop_id', 'type', 'amount', 'date', 'created_at', 'updated_at', 'reference_type', 'reference_id', 'description']);
+    ->get(['id', 'shop_id', 'type', 'amount', 'date', 'created_at', 'edited_at', 'reference_type', 'reference_id', 'description', 'created_by']);
 
 out('todays_active_tx_count', $todays->count());
 foreach ($todays as $t) {
@@ -40,10 +40,11 @@ foreach ($todays as $t) {
         'amount' => (float) $t->amount,
         'date' => (string) $t->date,
         'created_at' => (string) $t->created_at,
-        'updated_at' => (string) $t->updated_at,
+        'edited_at' => (string) $t->edited_at,
         'reference_type' => $t->reference_type,
         'reference_id' => $t->reference_id,
         'description' => $t->description,
+        'created_by' => $t->created_by,
     ]);
 }
 
