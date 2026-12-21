@@ -1,0 +1,41 @@
+name: Ops - Scan for users locked out by expired invitations
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Scan
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          script_stop: false
+          script: |
+            cd "$HOME/dokan-laravel/current"
+            php artisan tinker --execute="
+              \$profiles = \App\Models\Profile::where('must_change_password', true)->get();
+              echo 'Total profiles with must_change_password=true: '.\$profiles->count().PHP_EOL;
+              \$locked = 0;
+              foreach (\$profiles as \$p) {
+                  \$inv = \App\Models\WelcomeEmail::where('user_id', \$p->user_id)->orderByDesc('created_at')->first();
+                  if (!\$inv) { echo \$p->email.': must_change_password=true but NO invitation row (would pass through fine)'.PHP_EOL; continue; }
+                  \$expired = (\$inv->expires_at && \$inv->expires_at->isPast()) || \$inv->status === 'expired';
+                  \$cancelled = \$inv->status === 'cancelled';
+                  if (\$cancelled) {
+                      echo \$p->email.': BLOCKED - invitation cancelled'.PHP_EOL;
+                      \$locked++;
+                  } elseif (\$expired) {
+                      echo \$p->email.': BLOCKED - invitation expired (expires_at='.\$inv->expires_at.', status='.\$inv->status.')'.PHP_EOL;
+                      \$locked++;
+                  } else {
+                      echo \$p->email.': invitation still valid, not blocked (expires_at='.\$inv->expires_at.')'.PHP_EOL;
+                  }
+              }
+              echo PHP_EOL.'TOTAL LOCKED OUT: '.\$locked;
+            "
