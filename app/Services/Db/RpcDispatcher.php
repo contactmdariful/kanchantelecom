@@ -278,6 +278,11 @@ class RpcDispatcher
                 // DashboardOverviewService::kpiSalesBundle()/secondaryBundle() doc comments.
                 'get_dashboard_kpi_bundle' => app(\App\Services\Reports\DashboardOverviewService::class)->kpiSalesBundle($uid, $args['range'] ?? 'today'),
                 'get_dashboard_secondary_bundle' => app(\App\Services\Reports\DashboardOverviewService::class)->secondaryBundle($uid),
+                // Performance-only bundle (not an original Supabase RPC name): see
+                // ProductFoundationBundleService doc comment. Collapses the three
+                // independent useShopCategories/useShopBrands/useUnits reads that
+                // every product-catalog screen fires together on mount.
+                'get_product_foundation_bundle' => app(\App\Services\Catalog\ProductFoundationBundleService::class)->bundle($uid, $args['_shop_id'] ?? $args['shop_id']),
                 'get_erp_financial_summary' => app(\App\Services\Reports\ErpFinancialSummaryService::class)->summary(
                     $args['_from_date'] ?? $args['from_date'] ?? null,
                     $args['_to_date'] ?? $args['to_date'] ?? null,
