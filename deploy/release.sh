@@ -114,24 +114,39 @@ chmod -R ug+rwx storage bootstrap/cache
 echo "== Flipping current symlink to new release =="
 ln -sfn "$NEW_RELEASE" "$APP_ROOT/current"
 
-echo "== Pruning old releases (keeping last 5, and never one less than 10 minutes old) =="
-# Straight count-based pruning (keep last 5, delete the rest immediately) is
-# unsafe: LiteSpeed's lsphp worker processes are long-lived and keep
-# OPcache-compiled bytecode + open file handles pointing at whatever release
-# directory they last served from. A burst of deploys in a short window (as
-# happened once - several in ~15 minutes from unrelated pushes before
-# deploy.yml had a paths-ignore filter) can rm -rf a release a still-running
-# worker is actively using, which crashes that worker on every subsequent
-# request with no Laravel-level error (it dies before the app ever boots)
-# until it's manually recycled. A 10-minute grace period gives workers time
-# to naturally cycle onto newer code (LSAPI recycles workers over time/by
-# request count) before their old release directory can be deleted.
+echo "== Recycling this account's lsphp worker processes so none keep serving the old release =="
+# Confirmed incident (2026-12-21): a release was pruned by the grace-period
+# logic below while an lsphp worker process that had been alive for over an
+# hour was still bootstrapped against it (Composer's optimized autoloader
+# bakes absolute file paths into vendor/composer/autoload_static.php at
+# install time, and a long-lived worker keeps that in memory for its whole
+# process lifetime, not just until some cache TTL expires). Once that
+# release directory was rm -rf'd, every request that landed on that worker
+# started hard-failing with "include(.../releases/<old>/app/Models/User.php):
+# No such file or directory" - a 500 with no recovery until the worker was
+# forcibly killed. lsapi's own recycling policy on this host did not kick in
+# within the grace period, or even within an hour, so we can't rely on it.
+# Killing this account's own lsphp processes right after every symlink flip
+# (the host restarts fresh workers automatically on the next request) means
+# no worker is ever more than one deploy old, which is what actually makes
+# the grace period below safe rather than just hopeful.
+pkill -u "$(whoami)" -f lsphp 2>&1 || echo "  (no matching lsphp processes, or signal already delivered - continuing)"
+sleep 2
+
+echo "== Pruning old releases (keeping last 15, and never one less than 60 minutes old) =="
+# Straight count-based pruning (keep last N, delete the rest immediately) is
+# unsafe on its own even with the recycle step above - belt and suspenders,
+# since we can't fully rule out some other long-lived process (a queued job,
+# a stray artisan command) holding a release open. A release directory is
+# ~53MB and this account has hundreds of GB free, so keeping 15 and requiring
+# an hour of age before deletion costs us nothing and removes any realistic
+# chance of deleting a release still in use.
 cd "$RELEASES_DIR"
-ls -1t | tail -n +6 | while read -r old_release; do
-  if [ -n "$(find "$old_release" -maxdepth 0 -mmin +10)" ]; then
+ls -1t | tail -n +16 | while read -r old_release; do
+  if [ -n "$(find "$old_release" -maxdepth 0 -mmin +60)" ]; then
     rm -rf "$old_release"
   else
-    echo "  skipping prune of $old_release (less than 10 minutes old, might still be in use)"
+    echo "  skipping prune of $old_release (less than 60 minutes old, might still be in use)"
   fi
 done
 
