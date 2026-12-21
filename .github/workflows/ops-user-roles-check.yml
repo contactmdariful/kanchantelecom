@@ -1,0 +1,55 @@
+name: Ops - Check real user profile/role data post-migration
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Write probe
+        run: |
+          cat > probe2.php <<'PHPEOF'
+          <?php
+          require __DIR__.'/vendor/autoload.php';
+          $app = require_once __DIR__.'/bootstrap/app.php';
+          $kernel = $app->make(Illuminate\Contracts\Console\Kernel::class);
+          $kernel->bootstrap();
+          use Illuminate\Support\Facades\DB;
+
+          $users = DB::table('users')->select('id','email')->get();
+          foreach ($users as $u) {
+              $profile = DB::table('profiles')->where('user_id', $u->id)->first();
+              $globalRoles = DB::table('global_roles')->where('user_id', $u->id)->pluck('role')->all();
+              $shopRoles = DB::table('user_shop_roles')->where('user_id', $u->id)->where('status', 'active')->get(['shop_id','role','status']);
+              echo "user {$u->id} ({$u->email}):\n";
+              echo "  profile: " . ($profile ? "status={$profile->status} must_change_password=" . var_export((bool)$profile->must_change_password, true) . " phone=" . ($profile->phone ?? 'null') : "MISSING") . "\n";
+              echo "  global_roles: " . (empty($globalRoles) ? "(none)" : implode(',', $globalRoles)) . "\n";
+              echo "  active shop_roles: " . ($shopRoles->isEmpty() ? "(none)" : json_encode($shopRoles->toArray())) . "\n";
+          }
+          PHPEOF
+          cat probe2.php
+      - name: Upload
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          source: "probe2.php"
+          target: "~/deploy_incoming/"
+      - name: Run
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          script_stop: false
+          script: |
+            cp "$HOME/deploy_incoming/probe2.php" "$HOME/dokan-laravel/current/probe2.php"
+            cd "$HOME/dokan-laravel/current" && php probe2.php
+            rm -f "$HOME/dokan-laravel/current/probe2.php" "$HOME/deploy_incoming/probe2.php"
