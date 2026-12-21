@@ -42,9 +42,6 @@ jobs:
           script_stop: false
           script: |
             cp "$HOME/deploy_incoming/opcheck.php" "$HOME/dokan-laravel/current/public/opcheck.php"
-            curl -s http://127.0.0.1/opcheck.php
+            echo "== via 127.0.0.1 with correct Host header (right vhost) =="
+            curl -s -H "Host: dokan.kanchantelecom.com" http://127.0.0.1/opcheck.php
             rm -f "$HOME/dokan-laravel/current/public/opcheck.php" "$HOME/deploy_incoming/opcheck.php"
-            echo
-            echo "== Apache/LiteSpeed keep-alive config =="
-            find / -iname "httpd.conf" 2>/dev/null | head -3
-            (which httpd apachectl lshttpd 2>/dev/null) || echo "no web server binary found in PATH"
