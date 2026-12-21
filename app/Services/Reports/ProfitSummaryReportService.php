@@ -77,7 +77,18 @@ class ProfitSummaryReportService
             ->selectRaw('SUM(COALESCE(return_items.revenue_reversal, 0)) as rev_rev')
             ->selectRaw('SUM(COALESCE(return_items.cogs_reversal, 0)) as cogs_rev');
 
-        return SaleItem::withoutShopScope()
+        // Columns pulled straight from sale_items (quantity, unit_price,
+        // discount, total, extra_line_cost, gross_amount, discount_amount,
+        // profit_amount) go through SaleItem's own Eloquent casts, so they
+        // already serialize as real JSON numbers. The DB::raw(...) aliased
+        // columns below are computed/joined expressions with no model
+        // attribute behind them - casts never apply to those, so without
+        // the explicit (float)/(int) casts in the ->map() below they would
+        // reach the frontend as PHP/PDO strings, the same bug class as the
+        // Personal Ledger "Total Deposit" concatenation bug (JS does
+        // `total += row.calc_total` style math on this exact dataset, per
+        // profitAggregation.ts).
+        $rows = SaleItem::withoutShopScope()
             ->joinSub($rev, 'rev', 'rev.sale_item_id', '=', 'sale_items.id', 'left')
             ->join('sales', 'sales.id', '=', 'sale_items.sale_id')
             ->leftJoin('products', 'products.id', '=', 'sale_items.product_id')
@@ -103,8 +114,21 @@ class ProfitSummaryReportService
                 DB::raw('COALESCE(rev.rev_rev, 0) as revenue_reversal'),
                 DB::raw('COALESCE(rev.cogs_rev, 0) as cogs_reversal'),
                 DB::raw('(COALESCE(sale_items.unit_cost, 0) * sale_items.quantity - COALESCE(rev.cogs_rev, 0)) as net_cogs'),
-            ])
-            ->toArray();
+            ]);
+
+        return $rows->map(function (SaleItem $row) {
+            $arr = $row->toArray();
+            foreach (['cogs', 'calc_total', 'net_amount', 'returned_quantity', 'revenue_reversal', 'cogs_reversal', 'net_cogs'] as $field) {
+                if (array_key_exists($field, $arr) && $arr[$field] !== null) {
+                    $arr[$field] = (float) $arr[$field];
+                }
+            }
+            if (array_key_exists('product_code', $arr) && $arr['product_code'] !== null) {
+                $arr['product_code'] = (int) $arr['product_code'];
+            }
+
+            return $arr;
+        })->all();
     }
 
     private function shop(?string $uid): string
