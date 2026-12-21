@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class OpeningStock extends Model
 {
     use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     protected $table = "opening_stock";
     public $timestamps = false;
     protected $keyType = "string";
@@ -28,7 +29,9 @@ class OpeningStock extends Model
 
     protected $casts = [
         "opening_date" => "date",
-        "created_at" => "datetime"
+        "created_at" => "datetime",
+        "opening_quantity" => "decimal:3",
+        "opening_unit_cost" => "decimal:2",
     ];
 
     public function ledger()

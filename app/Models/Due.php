@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class Due extends Model
 {
     use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     protected $table = "dues";
     public $timestamps = false;
     protected $keyType = "string";

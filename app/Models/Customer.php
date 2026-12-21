@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class Customer extends Model
 {
     use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     protected $table = "customers";
     public $timestamps = false;
     protected $keyType = "string";
@@ -40,7 +41,9 @@ class Customer extends Model
         "created_at" => "datetime",
         "archived_at" => "datetime",
         "updated_at" => "datetime",
-        "is_system" => "boolean"
+        "is_system" => "boolean",
+        "credit_limit" => "decimal:2",
+        "opening_balance" => "decimal:2",
     ];
 
     public function group()

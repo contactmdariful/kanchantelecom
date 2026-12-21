@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class PurchaseOrder extends Model
 {
     use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     protected $table = "purchase_orders";
     public $timestamps = false;
     protected $keyType = "string";
@@ -39,7 +40,11 @@ class PurchaseOrder extends Model
         "expected_delivery" => "date",
         "approved_at" => "datetime",
         "created_at" => "datetime",
-        "updated_at" => "datetime"
+        "updated_at" => "datetime",
+        "subtotal" => "decimal:2",
+        "discount_total" => "decimal:2",
+        "tax_total" => "decimal:2",
+        "grand_total" => "decimal:2",
     ];
 
     public function shop()

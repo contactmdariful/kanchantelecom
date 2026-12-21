@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class PurchaseDraft extends Model
 {
     use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     protected $table = "purchase_drafts";
     public $timestamps = false;
     protected $keyType = "string";
@@ -34,7 +35,8 @@ class PurchaseDraft extends Model
         "payload" => "array",
         "total_amount" => "decimal:2",
         "created_at" => "datetime",
-        "updated_at" => "datetime"
+        "updated_at" => "datetime",
+        "item_count" => "integer",
     ];
 
     public function shop()

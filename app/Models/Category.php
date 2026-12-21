@@ -29,7 +29,8 @@ class Category extends Model
     protected $casts = [
         "created_at" => "datetime",
         "archived_at" => "datetime",
-        "updated_at" => "datetime"
+        "updated_at" => "datetime",
+        "display_order" => "integer",
     ];
 
     public function parent()

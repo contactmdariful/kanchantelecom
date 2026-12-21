@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class InventoryAdjustment extends Model
 {
     use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     protected $table = "inventory_adjustments";
     public $timestamps = false;
     protected $keyType = "string";
@@ -28,7 +29,9 @@ class InventoryAdjustment extends Model
     ];
 
     protected $casts = [
-        "created_at" => "datetime"
+        "created_at" => "datetime",
+        "quantity" => "decimal:3",
+        "unit_cost" => "decimal:2",
     ];
 
     public function ledger()

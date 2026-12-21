@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class SaleItem extends Model
 {
     use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     protected $table = "sale_items";
     public $timestamps = false;
     protected $keyType = "string";
@@ -45,7 +46,15 @@ class SaleItem extends Model
         "discount" => "decimal:2",
         "total" => "decimal:2",
         "is_extra_line" => "boolean",
-        "created_at" => "datetime"
+        "created_at" => "datetime",
+        "quantity" => "integer",
+        "extra_line_cost" => "decimal:2",
+        "unit_cost" => "decimal:2",
+        "total_cost" => "decimal:2",
+        "gross_amount" => "decimal:2",
+        "discount_amount" => "decimal:2",
+        "net_amount" => "decimal:2",
+        "profit_amount" => "decimal:2",
     ];
 
     public function product()

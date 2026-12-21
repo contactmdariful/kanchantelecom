@@ -26,7 +26,8 @@ class ProductImage extends Model
 
     protected $casts = [
         "is_cover" => "boolean",
-        "created_at" => "datetime"
+        "created_at" => "datetime",
+        "display_order" => "integer",
     ];
 
     public function product()

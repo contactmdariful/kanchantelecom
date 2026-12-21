@@ -38,7 +38,14 @@ class InventoryDriftAlert extends Model
         "last_detected_at" => "datetime",
         "resolved_at" => "datetime",
         "created_at" => "datetime",
-        "updated_at" => "datetime"
+        "updated_at" => "datetime",
+        "received_qty" => "integer",
+        "sold_qty" => "integer",
+        "damaged_qty" => "integer",
+        "returned_qty" => "integer",
+        "expected_on_hand" => "integer",
+        "actual_on_hand" => "integer",
+        "delta" => "integer",
     ];
 
     public function product()

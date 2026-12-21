@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class PurchaseReturnItem extends Model
 {
     use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     protected $table = "purchase_return_items";
     public $timestamps = false;
     protected $keyType = "string";
@@ -30,7 +31,9 @@ class PurchaseReturnItem extends Model
     ];
 
     protected $casts = [
-        "created_at" => "datetime"
+        "created_at" => "datetime",
+        "quantity" => "decimal:3",
+        "unit_cost" => "decimal:2",
     ];
 
     public function batch()

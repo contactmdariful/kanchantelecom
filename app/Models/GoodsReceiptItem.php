@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class GoodsReceiptItem extends Model
 {
     use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     protected $table = "goods_receipt_items";
     public $timestamps = false;
     protected $keyType = "string";
@@ -26,7 +27,10 @@ class GoodsReceiptItem extends Model
     ];
 
     protected $casts = [
-        "created_at" => "datetime"
+        "created_at" => "datetime",
+        "quantity_received" => "decimal:3",
+        "unit_cost" => "decimal:2",
+        "effective_unit_cost" => "decimal:2",
     ];
 
     public function batch()

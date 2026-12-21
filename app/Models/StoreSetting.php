@@ -41,7 +41,8 @@ class StoreSetting extends Model
         "show_warranty_message" => "boolean",
         "show_thank_you" => "boolean",
         "created_at" => "datetime",
-        "updated_at" => "datetime"
+        "updated_at" => "datetime",
+        "low_stock_threshold" => "integer",
     ];
 
 

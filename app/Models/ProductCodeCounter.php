@@ -19,7 +19,8 @@ class ProductCodeCounter extends Model
     ];
 
     protected $casts = [
-        
+
+        "next_value" => "integer",
     ];
 
     public function shop()

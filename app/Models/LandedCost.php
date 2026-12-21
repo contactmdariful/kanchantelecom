@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class LandedCost extends Model
 {
     use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     protected $table = "landed_costs";
     public $timestamps = false;
     protected $keyType = "string";
@@ -24,7 +25,8 @@ class LandedCost extends Model
     ];
 
     protected $casts = [
-        "created_at" => "datetime"
+        "created_at" => "datetime",
+        "amount" => "decimal:2",
     ];
 
     public function grn()

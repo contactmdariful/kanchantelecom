@@ -27,7 +27,8 @@ class ShopImpersonationSession extends Model
 
     protected $casts = [
         "started_at" => "datetime",
-        "ended_at" => "datetime"
+        "ended_at" => "datetime",
+        "duration_seconds" => "integer",
     ];
 
     public function shop()

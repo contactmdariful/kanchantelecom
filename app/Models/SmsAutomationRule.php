@@ -29,7 +29,9 @@ class SmsAutomationRule extends Model
         "is_enabled" => "boolean",
         "stop_when_paid" => "boolean",
         "created_at" => "datetime",
-        "updated_at" => "datetime"
+        "updated_at" => "datetime",
+        "trigger_days" => "integer",
+        "repeat_days" => "integer",
     ];
 
     public function shop()

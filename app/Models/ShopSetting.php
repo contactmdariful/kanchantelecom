@@ -20,6 +20,7 @@ class ShopSetting extends Model
     protected $keyType = "string";
     public $incrementing = false;
 
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     use \App\Models\Concerns\BelongsToShop;
 
     protected $fillable = [
@@ -85,7 +86,12 @@ class ShopSetting extends Model
         "purchase_alert_enabled" => "boolean",
         "sms_enabled" => "boolean",
         "created_at" => "datetime",
-        "updated_at" => "datetime"
+        "updated_at" => "datetime",
+        "default_tax_rate" => "decimal:2",
+        "default_discount_value" => "decimal:2",
+        "rounding_precision" => "integer",
+        "default_expiry_alert_days" => "integer",
+        "default_supplier_return_window_days" => "integer",
     ];
 
     public function defaultCustomer()

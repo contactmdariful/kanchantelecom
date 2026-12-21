@@ -9,6 +9,7 @@ class SupplierPurchaseBalance extends Model
     protected $table = "supplier_purchase_balances";
     public $timestamps = false;
 
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     use \App\Models\Concerns\BelongsToShop;
 
     protected $fillable = [
@@ -21,7 +22,10 @@ class SupplierPurchaseBalance extends Model
     ];
 
     protected $casts = [
-        "updated_at" => "datetime"
+        "updated_at" => "datetime",
+        "purchase_total" => "decimal:2",
+        "paid_amount" => "decimal:2",
+        "outstanding_amount" => "decimal:2",
     ];
 
     public function shop()

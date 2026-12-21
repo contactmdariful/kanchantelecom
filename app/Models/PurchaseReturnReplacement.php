@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class PurchaseReturnReplacement extends Model
 {
     use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     protected $table = "purchase_return_replacements";
     public $timestamps = false;
     protected $keyType = "string";
@@ -27,7 +28,9 @@ class PurchaseReturnReplacement extends Model
     ];
 
     protected $casts = [
-        "created_at" => "datetime"
+        "created_at" => "datetime",
+        "quantity" => "decimal:3",
+        "unit_cost" => "decimal:2",
     ];
 
     public function product()

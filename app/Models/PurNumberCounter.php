@@ -18,7 +18,8 @@ class PurNumberCounter extends Model
     ];
 
     protected $casts = [
-        
+
+        "next_seq" => "integer",
     ];
 
 

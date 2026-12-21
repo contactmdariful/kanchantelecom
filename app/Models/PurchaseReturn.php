@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class PurchaseReturn extends Model
 {
     use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     protected $table = "purchase_returns";
     public $timestamps = false;
     protected $keyType = "string";
@@ -47,7 +48,13 @@ class PurchaseReturn extends Model
         "updated_at" => "datetime",
         "deleted_at" => "datetime",
         "posted_at" => "datetime",
-        "cancelled_at" => "datetime"
+        "cancelled_at" => "datetime",
+        "total_amount" => "decimal:2",
+        "return_value" => "decimal:2",
+        "replacement_value" => "decimal:2",
+        "net_adjustment" => "decimal:2",
+        "credit_applied" => "decimal:2",
+        "cash_refund_amount" => "decimal:2",
     ];
 
     public function grn()

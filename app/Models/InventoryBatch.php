@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class InventoryBatch extends Model
 {
     use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     protected $table = "inventory_batches";
     public $timestamps = false;
     protected $keyType = "string";
@@ -33,7 +34,9 @@ class InventoryBatch extends Model
         "manufacturing_date" => "date",
         "expiry_date" => "date",
         "created_at" => "datetime",
-        "updated_at" => "datetime"
+        "updated_at" => "datetime",
+        "unit_cost" => "decimal:2",
+        "quantity_received" => "decimal:3",
     ];
 
     public function product()

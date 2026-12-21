@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class Transaction extends Model
 {
     use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     protected $table = "transactions";
     public $timestamps = false;
     protected $keyType = "string";
@@ -56,7 +57,8 @@ class Transaction extends Model
         "date" => "date",
         "created_at" => "datetime",
         "voided_at" => "datetime",
-        "edited_at" => "datetime"
+        "edited_at" => "datetime",
+        "edit_count" => "integer",
     ];
 
     public function account()

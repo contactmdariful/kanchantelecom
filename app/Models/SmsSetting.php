@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class SmsSetting extends Model
 {
     use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     protected $table = "sms_settings";
     public $timestamps = false;
     protected $keyType = "string";

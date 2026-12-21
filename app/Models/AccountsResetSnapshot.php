@@ -32,7 +32,9 @@ class AccountsResetSnapshot extends Model
         "accounts_before" => "array",
         "transactions_removed" => "array",
         "reconciliations_removed" => "array",
-        "new_openings" => "array"
+        "new_openings" => "array",
+        "manual_count" => "integer",
+        "recon_count" => "integer",
     ];
 
     public function shop()

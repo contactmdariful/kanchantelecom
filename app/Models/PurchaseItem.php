@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class PurchaseItem extends Model
 {
     use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     protected $table = "purchase_items";
     public $timestamps = false;
     protected $keyType = "string";
@@ -31,7 +32,11 @@ class PurchaseItem extends Model
     protected $casts = [
         "unit_cost" => "decimal:2",
         "total_cost" => "decimal:2",
-        "created_at" => "datetime"
+        "created_at" => "datetime",
+        "quantity" => "integer",
+        "discount" => "decimal:2",
+        "tax" => "decimal:2",
+        "subtotal" => "decimal:2",
     ];
 
     public function product()

@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class DailyClosing extends Model
 {
     use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     protected $table = "daily_closings";
     public $timestamps = false;
     protected $keyType = "string";

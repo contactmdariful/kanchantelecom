@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class DamagedItem extends Model
 {
     use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     protected $table = "damaged_items";
     public $timestamps = false;
     protected $keyType = "string";

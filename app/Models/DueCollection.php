@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class DueCollection extends Model
 {
     use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     protected $table = "due_collections";
     public $timestamps = false;
     protected $keyType = "string";

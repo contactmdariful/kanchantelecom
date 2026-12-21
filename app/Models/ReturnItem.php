@@ -14,6 +14,7 @@ use Illuminate\Database\Eloquent\Model;
 class ReturnItem extends Model
 {
     use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     protected $table = "return_items";
     public $timestamps = false;
     protected $keyType = "string";

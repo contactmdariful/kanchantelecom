@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class Supplier extends Model
 {
     use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     protected $table = "suppliers";
     public $timestamps = false;
     protected $keyType = "string";
@@ -37,7 +38,9 @@ class Supplier extends Model
     protected $casts = [
         "created_at" => "datetime",
         "archived_at" => "datetime",
-        "updated_at" => "datetime"
+        "updated_at" => "datetime",
+        "payment_terms_days" => "integer",
+        "opening_balance" => "decimal:2",
     ];
 
     public function category()

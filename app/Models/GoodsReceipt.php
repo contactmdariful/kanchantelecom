@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class GoodsReceipt extends Model
 {
     use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     protected $table = "goods_receipts";
     public $timestamps = false;
     protected $keyType = "string";
@@ -33,7 +34,10 @@ class GoodsReceipt extends Model
     protected $casts = [
         "receive_date" => "date",
         "created_at" => "datetime",
-        "updated_at" => "datetime"
+        "updated_at" => "datetime",
+        "subtotal" => "decimal:2",
+        "landed_cost_total" => "decimal:2",
+        "grand_total" => "decimal:2",
     ];
 
     public function po()

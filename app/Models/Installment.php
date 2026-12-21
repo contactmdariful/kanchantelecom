@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class Installment extends Model
 {
     use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     protected $table = "installments";
     public $timestamps = false;
     protected $keyType = "string";
@@ -39,7 +40,8 @@ class Installment extends Model
         "monthly_amount" => "decimal:2",
         "start_date" => "date",
         "end_date" => "date",
-        "created_at" => "datetime"
+        "created_at" => "datetime",
+        "installment_count" => "integer",
     ];
 
     public function customer()

@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class InventoryLedger extends Model
 {
     use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     protected $table = "inventory_ledger";
     public $timestamps = false;
     protected $keyType = "string";
@@ -34,7 +35,12 @@ class InventoryLedger extends Model
     ];
 
     protected $casts = [
-        "created_at" => "datetime"
+        "created_at" => "datetime",
+        "quantity_in" => "decimal:3",
+        "quantity_out" => "decimal:3",
+        "running_balance" => "decimal:3",
+        "unit_cost" => "decimal:2",
+        "total_cost" => "decimal:2",
     ];
 
     public function batch()

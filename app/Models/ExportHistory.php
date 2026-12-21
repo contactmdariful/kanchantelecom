@@ -31,7 +31,8 @@ class ExportHistory extends Model
         "from_date" => "date",
         "to_date" => "date",
         "metadata" => "array",
-        "created_at" => "datetime"
+        "created_at" => "datetime",
+        "row_count" => "integer",
     ];
 
     public function shop()

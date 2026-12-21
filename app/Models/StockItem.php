@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class StockItem extends Model
 {
     use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     protected $table = "stock_items";
     public $timestamps = false;
     protected $keyType = "string";

@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class Sale extends Model
 {
     use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     protected $table = "sales";
     public $timestamps = false;
     protected $keyType = "string";
@@ -43,7 +44,9 @@ class Sale extends Model
         "total_amount" => "decimal:2",
         "paid_amount" => "decimal:2",
         "due_amount" => "decimal:2",
-        "created_at" => "datetime"
+        "created_at" => "datetime",
+        "customer_paid" => "decimal:2",
+        "change_amount" => "decimal:2",
     ];
 
     public function customer()

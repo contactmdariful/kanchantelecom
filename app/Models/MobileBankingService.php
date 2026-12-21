@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class MobileBankingService extends Model
 {
     use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     protected $table = "mobile_banking_services";
     public $timestamps = false;
     protected $keyType = "string";

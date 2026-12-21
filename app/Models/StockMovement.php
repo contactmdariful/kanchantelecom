@@ -29,7 +29,8 @@ class StockMovement extends Model
     ];
 
     protected $casts = [
-        "created_at" => "datetime"
+        "created_at" => "datetime",
+        "quantity" => "integer",
     ];
 
     public function product()

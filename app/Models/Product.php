@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class Product extends Model
 {
     use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     protected $table = "products";
     public $timestamps = false;
     protected $keyType = "string";
@@ -79,7 +80,15 @@ class Product extends Model
         "tags" => "array",
         "updated_at" => "datetime",
         "has_expiry" => "boolean",
-        "use_manufacturer_barcode" => "boolean"
+        "use_manufacturer_barcode" => "boolean",
+        "warranty_duration_months" => "integer",
+        "low_stock_limit" => "integer",
+        "reorder_level" => "integer",
+        "warranty_duration" => "integer",
+        "expiry_alert_days" => "integer",
+        "supplier_return_window_days" => "integer",
+        "item_code" => "integer",
+        "low_stock_threshold" => "integer",
     ];
 
     public function brand()

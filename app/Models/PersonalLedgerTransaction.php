@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class PersonalLedgerTransaction extends Model
 {
     use \Illuminate\Database\Eloquent\Concerns\HasUuids;
+    use \App\Models\Concerns\SerializesDecimalsAsNumbers;
     protected $table = "personal_ledger_transactions";
     public $timestamps = false;
     protected $keyType = "string";

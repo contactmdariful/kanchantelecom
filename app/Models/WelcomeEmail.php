@@ -41,7 +41,8 @@ class WelcomeEmail extends Model
         "expires_at" => "datetime",
         "last_sent_at" => "datetime",
         "accepted_at" => "datetime",
-        "cancelled_at" => "datetime"
+        "cancelled_at" => "datetime",
+        "sent_count" => "integer",
     ];
 
     public function shop()
