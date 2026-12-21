@@ -59,6 +59,19 @@ foreach ($sample as $m) {
 
     // Last 5 ledger rows for inspection
     out('  last_5_ledger_rows', $ledgerRows->slice(-5)->values()->toArray());
+
+    // Hypothesis check: does the original system ever record sales in
+    // inventory_ledger at all, or only in inventory_movements? If
+    // inventory_movements' net (in - out) reconciles against physical
+    // in_stock count, that confirms stock tracking itself is intact and
+    // this is a pre-existing characteristic of inventory_ledger (which
+    // never recorded sales by original design), not a data-integrity bug.
+    $movIn = DB::table('inventory_movements')->where('product_id', $pid)->where('shop_id', $shopId)->where('type', 'in')->sum('quantity');
+    $movOut = DB::table('inventory_movements')->where('product_id', $pid)->where('shop_id', $shopId)->where('type', 'out')->sum('quantity');
+    out('  inventory_movements_net (in-out)', (float) $movIn - (float) $movOut);
+    out('  inventory_movements_type_breakdown', DB::table('inventory_movements')->where('product_id', $pid)->where('shop_id', $shopId)
+        ->select('type', 'reference_type', DB::raw('count(*) as cnt'), DB::raw('sum(quantity) as total_qty'))
+        ->groupBy('type', 'reference_type')->get()->toArray());
 }
 
 echo "out: DONE\n";
