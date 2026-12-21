@@ -1,17 +1,17 @@
-name: "Diagnostic (ops-*, no deploy trigger): check DNS resolution + purge attempt"
+name: "Diagnostic (ops-*, no deploy trigger): check DNS resolution + direct index.html"
 on:
   workflow_dispatch: {}
 jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - name: DNS + purge
+      - name: DNS + direct checks
         run: |
           echo "=== dig A record ==="
           getent hosts dokan.kanchantelecom.com || true
-          echo "=== try PURGE method ==="
-          curl -sS -D - -o /dev/null -X PURGE "https://dokan.kanchantelecom.com/"
-          echo "=== re-check after purge attempt ==="
-          curl -sS -D - -o /dev/null "https://dokan.kanchantelecom.com/?_after_purge=$(date +%s)"
-          echo "=== check a never-before-requested path (bypasses any existing cache key) ==="
-          curl -sS -D - -o /dev/null "https://dokan.kanchantelecom.com/index.html"
+          echo "=== direct /index.html ==="
+          curl -sS -D - -o /dev/null "https://dokan.kanchantelecom.com/index.html?x=$(date +%s)" || true
+          echo "=== root / again ==="
+          curl -sS -D - -o /dev/null "https://dokan.kanchantelecom.com/?x=$(date +%s)" || true
+          echo "=== with Cache-Control: no-cache request header (ask intermediate caches to revalidate) ==="
+          curl -sS -D - -o /dev/null -H "Cache-Control: no-cache" -H "Pragma: no-cache" "https://dokan.kanchantelecom.com/" || true
