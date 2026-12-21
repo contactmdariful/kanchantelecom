@@ -369,6 +369,21 @@ class DashboardOverviewService
             'COALESCE(SUM(total_amount),0) as total, COALESCE(SUM(subtotal),0) as gross, COALESCE(SUM(due_amount),0) as due'
         )->first();
 
+        // Same window, same original logic as useDashboardData()'s kpiExpenses
+        // and kpiPurchaseDue queries -- both range-filtered, both previously
+        // their own separate fetchAllRows() round trip.
+        $expensesQuery = Expense::where('shop_id', $shopId);
+        if ($window) {
+            $expensesQuery->whereBetween('date', $window);
+        }
+        $expenses = (float) $expensesQuery->sum('amount');
+
+        $purchaseDueQuery = Purchase::where('shop_id', $shopId)->whereIn('status', ['confirmed', 'received']);
+        if ($window) {
+            $purchaseDueQuery->whereBetween('date', $window);
+        }
+        $purchaseDue = (float) $purchaseDueQuery->sum('due_amount');
+
         $monthlyInvoiceCount = Sale::where('shop_id', $shopId)
             ->whereIn('status', self::REVENUE_SALE_STATUSES)
             ->where('date', '>=', $monthStart)
@@ -396,6 +411,8 @@ class DashboardOverviewService
                 'total' => (float) $kpi->total,
                 'gross' => (float) $kpi->gross,
                 'due' => (float) $kpi->due,
+                'expenses' => $expenses,
+                'purchaseDue' => $purchaseDue,
             ],
             'monthlyInvoiceCount' => $monthlyInvoiceCount,
             'recentSales' => $recentSales->values(),
