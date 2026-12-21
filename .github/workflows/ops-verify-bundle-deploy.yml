@@ -1,0 +1,22 @@
+name: "Diagnostic (ops-*, no deploy trigger): verify bundle RPC deployed to disk"
+on: workflow_dispatch: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_KEY }}
+          port: ${{ secrets.SSH_PORT }}
+          script: |
+            set -x
+            readlink -f ~/dokan-laravel/current
+            grep -n "get_dashboard_overview_bundle" ~/dokan-laravel/current/app/Services/Db/RpcDispatcher.php
+            echo "---tinker direct call---"
+            cd ~/dokan-laravel/current && php artisan tinker --execute="
+              \$d = app(\App\Services\Db\RpcDispatcher::class);
+              \$r = \$d->dispatch('get_dashboard_overview_bundle', [], null);
+              echo json_encode(\$r);
+            "
