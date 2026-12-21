@@ -1,0 +1,102 @@
+name: Ops - Deep probe a specific user's login data (no plaintext password involved)
+
+on:
+  workflow_dispatch:
+    inputs:
+      email:
+        description: 'User email to probe'
+        required: true
+        default: 'kanchantelecom2@gmail.com'
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write probe script
+        run: |
+          cat > probe3.php <<'PHPEOF'
+          <?php
+          require __DIR__.'/vendor/autoload.php';
+          $app = require_once __DIR__.'/bootstrap/app.php';
+          $kernel = $app->make(Illuminate\Contracts\Console\Kernel::class);
+          $kernel->bootstrap();
+
+          use Illuminate\Support\Facades\DB;
+          use Illuminate\Support\Facades\Hash;
+
+          $email = getenv('PROBE_EMAIL') ?: 'kanchantelecom2@gmail.com';
+          $row = DB::table('users')->where('email', $email)->first();
+          if (!$row) {
+              echo "NO EXACT ROW FOUND for '$email'\n";
+              $all = DB::table('users')->select('id','email')->get();
+              foreach ($all as $u) {
+                  if (trim(strtolower($u->email)) === strtolower($email)) {
+                      echo "Near-match id={$u->id} hex=".bin2hex($u->email)." decoded=[{$u->email}]\n";
+                  }
+              }
+              exit;
+          }
+
+          echo "id: {$row->id}\n";
+          echo "email (raw): [{$row->email}]\n";
+          echo "email length: " . strlen($row->email) . "\n";
+          echo "email hex: " . bin2hex($row->email) . "\n";
+          echo "password length: " . strlen($row->password ?? '') . "\n";
+          echo "password prefix: " . substr($row->password ?? '', 0, 7) . "\n";
+          echo "password_get_info: "; print_r(password_get_info($row->password ?? ''));
+          foreach (['banned_until','deleted_at','is_sso_user','phone','must_change_password','created_at','updated_at'] as $col) {
+              if (property_exists($row, $col)) echo "$col = " . var_export($row->$col, true) . "\n";
+          }
+
+          echo "\n-- Hash::check against a WRONG password (must be false, not throw) --\n";
+          try {
+              $r = Hash::check('definitely-not-the-real-password-xyz', $row->password);
+              echo "Hash::check(wrong) = " . var_export($r, true) . "\n";
+          } catch (\Throwable $e) {
+              echo "THREW: " . get_class($e) . ": " . $e->getMessage() . "\n";
+          }
+          var_dump(password_verify('definitely-not-the-real-password-xyz', $row->password));
+
+          echo "\n-- profiles row --\n";
+          $profile = DB::table('profiles')->where('id', $row->id)->first();
+          print_r($profile);
+
+          echo "\n-- Direct PortalLoginService::attempt() call with a WRONG password (to see the exact code path) --\n";
+          try {
+              $svc = $app->make(\App\Services\Auth\PortalLoginService::class);
+              $result = $svc->attempt($email, 'definitely-not-the-real-password-xyz', 'shop');
+              print_r($result);
+          } catch (\Throwable $e) {
+              echo "THREW: " . get_class($e) . ": " . $e->getMessage() . "\n" . $e->getTraceAsString() . "\n";
+          }
+          PHPEOF
+          cat probe3.php
+
+      - name: Upload probe script to server
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          source: "probe3.php"
+          target: "~/deploy_incoming/"
+          strip_components: 0
+
+      - name: Run probe against the live released app
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          envs: PROBE_EMAIL
+          script_stop: false
+          script: |
+            cp "$HOME/deploy_incoming/probe3.php" "$HOME/dokan-laravel/current/probe3.php"
+            cd "$HOME/dokan-laravel/current" && PROBE_EMAIL="${PROBE_EMAIL}" php probe3.php
+            rm -f "$HOME/dokan-laravel/current/probe3.php" "$HOME/deploy_incoming/probe3.php"
+    env:
+      PROBE_EMAIL: ${{ inputs.email }}
