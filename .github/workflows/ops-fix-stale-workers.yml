@@ -1,0 +1,35 @@
+name: Ops - restart stale lsphp workers after deploy storm
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fix
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          script_stop: false
+          script: |
+            echo "== lsphp processes owned by this account before =="
+            ps -u "$(whoami)" -o pid,etime,cmd | grep -i lsphp
+            echo "== Attempt 1: touch .user.ini to signal LiteSpeed to recycle workers for this vhost =="
+            find "$HOME/dokan-laravel/current/public" -maxdepth 1 -iname ".user.ini" -exec touch {} \; 2>&1
+            find "$HOME" -maxdepth 1 -iname ".user.ini" -exec touch {} \; 2>&1
+            echo "== Attempt 2: kill this account's own lsphp processes (they run as this user via suexec/LSAPI; LiteSpeed will auto-respawn fresh ones on next request) =="
+            PIDS=$(ps -u "$(whoami)" -o pid,cmd | grep lsphp | grep -v grep | awk '{print $1}')
+            echo "Killing PIDs: $PIDS"
+            for p in $PIDS; do kill -15 "$p" 2>&1 || echo "could not signal $p"; done
+            sleep 3
+            echo "== lsphp processes after =="
+            ps -u "$(whoami)" -o pid,etime,cmd | grep -i lsphp
+            echo "== Immediate test request =="
+            sleep 2
+            curl -s -D - -o /tmp/b.txt https://dokan.kanchantelecom.com/api/auth/me -H "Accept: application/json"
+            echo "body:"; cat /tmp/b.txt
