@@ -1,0 +1,25 @@
+name: Ops - check response compression
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          script_stop: false
+          script: |
+            echo "== JS asset compression =="
+            curl -s -D - -o /dev/null -H "Accept-Encoding: gzip, br" "https://dokan.kanchantelecom.com/$(curl -s https://dokan.kanchantelecom.com/ | grep -oP '/assets/index-[^"]+\.js' | head -1)" | grep -i "content-encoding\|content-length"
+            echo "== API JSON response compression (wrong-password login call) =="
+            curl -s -D - -o /dev/null -H "Accept-Encoding: gzip, br" -H "Content-Type: application/json" \
+              -X POST https://dokan.kanchantelecom.com/api/functions/sign-in-with-identifier \
+              -d '{"body":{"method":"password","identifier":"x","password":"x","portal":"shop"}}' | grep -i "content-encoding\|content-length\|content-type"
