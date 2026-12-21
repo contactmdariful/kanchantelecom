@@ -1,0 +1,32 @@
+name: Ops - Compare server IP to DNS record (boolean only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_ip:
+        description: 'IP address that dokan.kanchantelecom.com currently resolves to, to compare against'
+        required: true
+
+jobs:
+  ip:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Compare
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          CANDIDATE_IP: ${{ github.event.inputs.candidate_ip }}
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          envs: CANDIDATE_IP
+          script_stop: false
+          script: |
+            MYIP=$(curl -s https://api.ipify.org)
+            if [ "$MYIP" = "$CANDIDATE_IP" ]; then
+              echo "MATCH: yes, this server's public IP equals the candidate IP (DNS points HERE)"
+            else
+              echo "MATCH: no, this server's public IP does NOT equal the candidate IP (DNS points ELSEWHERE)"
+            fi
