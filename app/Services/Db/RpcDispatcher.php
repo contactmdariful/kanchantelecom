@@ -315,6 +315,15 @@ class RpcDispatcher
                 ),
                 'audit_account_reconciliation' => app(\App\Services\Audit\AccountReconciliationAuditService::class)->run($uid),
                 'audit_invoice_integrity' => app(\App\Services\Audit\InvoiceIntegrityAuditService::class)->run($uid),
+                // Found missing entirely during the 2026-12-21 broader
+                // accounting audit (src/pages/SystemHealth.tsx calls both of
+                // these, neither was wired -- that admin diagnostics page
+                // has been silently broken since the Laravel cutover).
+                'audit_ledger_vs_physical' => app(\App\Services\Audit\LedgerVsPhysicalAuditService::class)->run(
+                    $uid,
+                    $args['_shop_id'] ?? $args['shop_id'],
+                ),
+                'current_shop_id' => \App\Services\Authz::currentShopId($uid),
                 'scan_inventory_drift' => app(\App\Services\Inventory\InventoryDriftScanService::class)->run(
                     $args['p_shop_id'] ?? $args['_shop_id'] ?? $args['shop_id'] ?? null,
                 ),
