@@ -1,0 +1,27 @@
+name: Ops - Verify new frontend build is live
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          script_stop: false
+          script: |
+            echo "== index.html asset references (real) =="
+            curl -s https://dokan.kanchantelecom.com/ | grep -oE '/assets/index[A-Za-z0-9_.-]*\.js' | head -3
+            echo "== cache-control header on index.html and sw.js =="
+            curl -sI https://dokan.kanchantelecom.com/ | grep -i "cache-control"
+            curl -sI https://dokan.kanchantelecom.com/sw.js | grep -i "cache-control"
+            echo "== real login attempt with WRONG password via the actual edge-function path used by the frontend =="
+            curl -s -X POST -H 'Accept: application/json' -H 'Content-Type: application/json' -d '{"body":{"method":"password","identifier":"kanchantelecom2@gmail.com","password":"definitely-wrong","portal":"shop"}}' https://dokan.kanchantelecom.com/api/functions/sign-in-with-identifier
+            echo
