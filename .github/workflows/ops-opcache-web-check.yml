@@ -1,0 +1,50 @@
+name: Ops - Check OPcache status for the actual web SAPI
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write check script
+        run: |
+          cat > opcheck.php <<'PHPEOF'
+          <?php
+          header('Content-Type: text/plain');
+          if (!function_exists('opcache_get_status')) { echo "opcache functions not available\n"; exit; }
+          $s = opcache_get_status(false);
+          echo "opcache_enabled: " . var_export($s['opcache_enabled'] ?? null, true) . "\n";
+          echo "cache_full: " . var_export($s['cache_full'] ?? null, true) . "\n";
+          echo "memory_usage: " . json_encode($s['memory_usage'] ?? null) . "\n";
+          echo "opcache_statistics.num_cached_scripts: " . ($s['opcache_statistics']['num_cached_scripts'] ?? 'n/a') . "\n";
+          echo "opcache_statistics.hits: " . ($s['opcache_statistics']['hits'] ?? 'n/a') . "\n";
+          echo "opcache_statistics.misses: " . ($s['opcache_statistics']['misses'] ?? 'n/a') . "\n";
+          PHPEOF
+      - name: Upload check script
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          source: "opcheck.php"
+          target: "~/deploy_incoming/"
+      - name: Serve it through the real web path and curl it
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          script_stop: false
+          script: |
+            cp "$HOME/deploy_incoming/opcheck.php" "$HOME/dokan-laravel/current/public/opcheck.php"
+            curl -s http://127.0.0.1/opcheck.php
+            rm -f "$HOME/dokan-laravel/current/public/opcheck.php" "$HOME/deploy_incoming/opcheck.php"
+            echo
+            echo "== Apache/LiteSpeed keep-alive config =="
+            find / -iname "httpd.conf" 2>/dev/null | head -3
+            (which httpd apachectl lshttpd 2>/dev/null) || echo "no web server binary found in PATH"
