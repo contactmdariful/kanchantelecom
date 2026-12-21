@@ -1,0 +1,31 @@
+name: Ops - Probe profile fields by user_id (corrected join)
+
+on:
+  workflow_dispatch:
+    inputs:
+      user_id:
+        description: 'users.id (uuid)'
+        required: true
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run probe
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          envs: USER_ID
+          script_stop: false
+          script: |
+            cd "$HOME/dokan-laravel/current"
+            php artisan tinker --execute="
+              \$p = \Illuminate\Support\Facades\DB::table('profiles')->where('user_id','${USER_ID}')->first();
+              var_dump(\$p);
+            "
+    env:
+      USER_ID: ${{ inputs.user_id }}
