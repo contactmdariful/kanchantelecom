@@ -61,6 +61,28 @@ class AccountStatementService
      * plus the individual active transactions that day, running balance
      * carried forward exactly as the original per-day loop does.
      */
+    /**
+     * Faithful shape: the original Postgres function is
+     * `RETURNS TABLE(date, opening_balance, inflow, outflow, closing_balance)`
+     * — a FLAT array of per-day rows, confirmed via pg_get_functiondef and
+     * matching the frontend's generated Supabase type
+     * (src/integrations/supabase/types.ts) and its only caller
+     * (src/pages/AccountLedger.tsx, which does
+     * `(data as {date, opening_balance, inflow, outflow, closing_balance}[])`
+     * then `dailySummary?.map(...)`).
+     *
+     * A prior version of this port returned a richer wrapper object
+     * (`{accountId, dateFrom, dateTo, openingBalance, closingBalance,
+     * days: [{..., transactions: [...]}]}`) instead — this broke
+     * AccountLedger.tsx in production ("TypeError: S?.map is not a
+     * function", since an object has no `.map`), crashing the whole page
+     * for every account/date-range combination. Found during the
+     * 2026-12-22 PDF/financial-pages audit. Fixed to return the flat
+     * array the original always returned and the frontend has always
+     * expected.
+     *
+     * @return array<int, array{date:string, opening_balance:float, inflow:float, outflow:float, closing_balance:float}>
+     */
     public function dailySummary(?string $uid, string $accountId, string $dateFrom, string $dateTo): array
     {
         $shopId = $this->shop($uid);
@@ -89,7 +111,7 @@ class AccountStatementService
         for ($d = $from->copy(); $d->lte($to); $d->addDay()) {
             $dateStr = $d->toDateString();
             $openingForDay = $running;
-            $dayTxns = $txns->filter(fn ($t) => $t->date->toDateString() === $dateStr)->values();
+            $dayTxns = $txns->filter(fn ($t) => $t->date->toDateString() === $dateStr);
 
             $inflow = (float) $dayTxns->where('type', 'credit')->sum(fn ($t) => (float) $t->amount);
             $outflow = (float) $dayTxns->where('type', 'debit')->sum(fn ($t) => (float) $t->amount);
@@ -97,29 +119,14 @@ class AccountStatementService
 
             $days[] = [
                 'date' => $dateStr,
-                'opening' => $openingForDay,
+                'opening_balance' => $openingForDay,
                 'inflow' => $inflow,
                 'outflow' => $outflow,
-                'closing' => $running,
-                'transactions' => $dayTxns->map(fn ($t) => [
-                    'id' => $t->id,
-                    'type' => $t->type,
-                    'amount' => (float) $t->amount,
-                    'description' => $t->description,
-                    'reference_type' => $t->reference_type,
-                    'reference_id' => $t->reference_id,
-                ])->values(),
+                'closing_balance' => $running,
             ];
         }
 
-        return [
-            'accountId' => $accountId,
-            'dateFrom' => $dateFrom,
-            'dateTo' => $dateTo,
-            'openingBalance' => $days[0]['opening'] ?? $running,
-            'closingBalance' => $running,
-            'days' => $days,
-        ];
+        return $days;
     }
 
     private function assertOwnsAccount(string $shopId, string $accountId): void
