@@ -5,7 +5,7 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - name: Check recent log entries and release info
+      - name: Tail latest log lines
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.SSH_HOST }}
@@ -15,11 +15,7 @@ jobs:
           passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
           script_stop: false
           script: |
-            echo "=== current release symlink ==="
-            readlink -f "$HOME/dokan-laravel/current"
             echo "=== server time ==="
             date -u
-            echo "=== does User.php exist in current release? ==="
-            ls -la "$HOME/dokan-laravel/current/app/Models/User.php"
-            echo "=== last 15 log lines with ERROR, most recent first ==="
-            grep -n "production.ERROR" "$HOME/dokan-laravel/current/storage/logs/laravel.log" | tail -5
+            echo "=== last 60 lines of laravel.log (raw tail) ==="
+            tail -n 60 "$HOME/dokan-laravel/current/storage/logs/laravel.log"
