@@ -30,10 +30,13 @@ jobs:
           passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
           port: ${{ secrets.SSH_PORT }}
           script: |
-            set -e
+            set -x
+            find "$HOME/deploy_incoming" -type f
             PROBE=$(find "$HOME/deploy_incoming" -name "probe-perf-measure.php" | head -1)
+            echo "PROBE=$PROBE"
             CURRENT=$(readlink -f "$HOME/dokan-laravel/current")
             echo "Using release: $CURRENT"
+            set -e
             cp "$PROBE" "$CURRENT/probe-perf-measure.php"
             cd "$CURRENT"
             php probe-perf-measure.php
