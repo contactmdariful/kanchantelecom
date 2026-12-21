@@ -1,0 +1,32 @@
+name: Ops - Compare data freshness (MySQL vs Supabase)
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check MySQL side
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          script_stop: false
+          script: |
+            cd "$HOME/dokan-laravel/current"
+            echo "== MySQL: most recent rows per key table =="
+            php artisan tinker --execute="
+              foreach (['sales','cash_transactions','expenses','purchases','personal_ledger_transactions'] as \$t) {
+                  try {
+                      \$row = \Illuminate\Support\Facades\DB::table(\$t)->orderByDesc('created_at')->first(['created_at']);
+                      \$cnt = \Illuminate\Support\Facades\DB::table(\$t)->count();
+                      echo \$t.': count='.\$cnt.' latest created_at='.(\$row->created_at ?? 'NULL').PHP_EOL;
+                  } catch (\Throwable \$e) { echo \$t.': ERROR '.\$e->getMessage().PHP_EOL; }
+              }
+            "
+            echo "== Server current time (for reference) =="
+            date -u
