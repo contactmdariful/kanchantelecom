@@ -1,0 +1,18 @@
+name: Ops - check response compression (post-incident, safe single run)
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check
+        run: |
+          echo "== root html =="
+          curl -s -D - -o /dev/null -H "Accept-Encoding: gzip, br" "https://dokan.kanchantelecom.com/" | grep -i "^content-encoding\|^content-length\|^http"
+          echo "== js asset =="
+          ASSET=$(curl -s "https://dokan.kanchantelecom.com/" | grep -oE '/assets/index-[A-Za-z0-9_-]+\.js' | head -1)
+          curl -s -D - -o /dev/null -H "Accept-Encoding: gzip, br" "https://dokan.kanchantelecom.com${ASSET}" | grep -i "^content-encoding\|^content-length\|^http"
+          echo "== api json (authenticated-shape 401, but body/compression still representative) =="
+          curl -s -D - -o /dev/null -H "Accept-Encoding: gzip, br" -H "Accept: application/json" "https://dokan.kanchantelecom.com/api/auth/me" | grep -i "^content-encoding\|^content-length\|^http"
