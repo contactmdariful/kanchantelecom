@@ -1,0 +1,28 @@
+name: "Diagnostic (ops-*, no deploy trigger): check actually-deployed index.html on disk"
+on:
+  workflow_dispatch: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          script_stop: false
+          script: |
+            echo "=== current symlink ==="
+            readlink -f "$HOME/dokan-laravel/current"
+            echo "=== deployed public/index.html script tag ==="
+            grep -o 'src="[^"]*index-[^"]*\.js"' "$HOME/dokan-laravel/current/public/index.html"
+            echo "=== docroot symlink for the subdomain ==="
+            readlink -f "$HOME/dokan.kanchantelecom.com"
+            echo "=== is that the SAME path as current/public? ==="
+            echo "current/public resolves to: $(readlink -f "$HOME/dokan-laravel/current/public")"
+            echo "=== file mtime of deployed index.html ==="
+            stat -c '%y %n' "$HOME/dokan-laravel/current/public/index.html"
+            echo "=== releases list (newest first) ==="
+            ls -1dt "$HOME"/dokan-laravel/releases/*/ | head -5
