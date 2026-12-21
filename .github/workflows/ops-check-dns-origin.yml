@@ -1,17 +1,15 @@
-name: "Diagnostic (ops-*, no deploy trigger): check DNS resolution + direct index.html"
+name: "Diagnostic (ops-*, no deploy trigger): verify root no-cache headers"
 on:
   workflow_dispatch: {}
 jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - name: DNS + direct checks
+      - name: Root headers after fix
         run: |
-          echo "=== dig A record ==="
-          getent hosts dokan.kanchantelecom.com || true
-          echo "=== direct /index.html ==="
-          curl -sS -D - -o /dev/null "https://dokan.kanchantelecom.com/index.html?x=$(date +%s)" || true
-          echo "=== root / again ==="
-          curl -sS -D - -o /dev/null "https://dokan.kanchantelecom.com/?x=$(date +%s)" || true
-          echo "=== with Cache-Control: no-cache request header (ask intermediate caches to revalidate) ==="
-          curl -sS -D - -o /dev/null -H "Cache-Control: no-cache" -H "Pragma: no-cache" "https://dokan.kanchantelecom.com/" || true
+          echo "=== root / ==="
+          curl -sS -D - -o out.html "https://dokan.kanchantelecom.com/?x=$(date +%s)"
+          echo "=== script tag ==="
+          grep -oE '<script[^>]*src="[^"]*"' out.html
+          echo "=== plain, cookie-less, repeated x3 ==="
+          for i in 1 2 3; do curl -sS -D - -o /dev/null "https://dokan.kanchantelecom.com/"; echo "---"; done
