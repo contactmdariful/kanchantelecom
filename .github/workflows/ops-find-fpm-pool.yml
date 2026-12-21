@@ -1,0 +1,35 @@
+name: Ops - locate this account's FPM pool config
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  find:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Find
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          script_stop: false
+          script: |
+            ME=$(whoami)
+            echo "User: $ME"
+            echo "== Search typical cPanel FPM pool locations =="
+            find /opt/cpanel/ea-php83 -iname "*${ME}*" 2>/dev/null
+            find /etc -path "*php-fpm*${ME}*" -readable 2>/dev/null
+            find /var/cpanel -iname "*${ME}*fpm*" -readable 2>/dev/null
+            echo "== cPanel API: check if uapi/cpanel-api readable for php-fpm status =="
+            uapi --output=jsonpretty Php get_installed_versions 2>&1 | head -20
+            uapi --output=jsonpretty Php php_get_fpm_status 2>&1 | head -40
+            uapi --output=jsonpretty Php php_get_system_default_version 2>&1 | head -10
+            echo "== whmapi1 (if permitted as a normal user it will fail - just checking) =="
+            cat ~/etc/*/php-fpm.conf 2>/dev/null | grep -i "pm\.\|children\|pm ="
+            cat /var/cpanel/userdata/*/*/*php-fpm* 2>/dev/null
+            echo "== Alternative: cPanel 'Multi PHP Manager' per-account FPM settings file =="
+            find / -maxdepth 6 -iname "*.conf" -path "*fpm*" -user "$ME" 2>/dev/null
+            find /home/$ME -iname "*fpm*" 2>/dev/null | head -20
