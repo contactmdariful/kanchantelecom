@@ -1,8 +1,11 @@
 <?php
-// Diagnostic probe: investigate why a single account's (e.g. "Cash")
-// Opening/Closing (period-summary) balance disagrees with its real-time
-// current_balance, as reported by the client via screenshot on 2026-12-21.
-// Read-only. Delete after use.
+// Diagnostic probe v2: find WHY opening==closing(today) != realtime balance
+// for the single real "cash" account. Hypothesis: one or more active
+// transactions on this account have a `date` strictly AFTER today (BD),
+// so they are excluded from both "opening as of today" (date < today) and
+// "today's cash in/out" (dateFrom<=date<=dateTo=today), yet ARE included
+// in accounts.current_balance (which sums ALL active transactions
+// regardless of date). Read-only. Delete after use.
 
 require __DIR__.'/vendor/autoload.php';
 $app = require_once __DIR__.'/bootstrap/app.php';
@@ -10,9 +13,7 @@ $kernel = $app->make(Illuminate\Contracts\Console\Kernel::class);
 $kernel->bootstrap();
 
 use App\Models\Account;
-use App\Models\DailyClosing;
 use App\Models\Transaction;
-use Illuminate\Support\Facades\DB;
 
 function out($label, $v) {
     echo "out: {$label} = ".json_encode($v)."\n";
@@ -21,67 +22,35 @@ function out($label, $v) {
 $today = \App\Services\BdDate::today();
 out('today', $today);
 
-// Find every "cash" type account across all shops, show its current_balance
-// vs opening_balance vs a from-scratch transaction-sum reconstruction.
 $accounts = Account::withoutShopScope()->where('account_type', 'cash')->get();
-out('cash_account_count', $accounts->count());
 
 foreach ($accounts as $acc) {
-    $reconstructed = (float) ($acc->opening_balance ?? 0) + (float) Transaction::withoutShopScope()
-        ->where('account_id', $acc->id)
+    out('account', ['id' => $acc->id, 'name' => $acc->name, 'current_balance' => (float) $acc->current_balance, 'opening_balance' => (float) $acc->opening_balance]);
+
+    // Future-dated active transactions (date > today)
+    $future = Transaction::withoutShopScope()->where('account_id', $acc->id)
         ->where('status', 'active')
-        ->get()
-        ->sum(fn ($t) => $t->type === 'credit' ? (float) $t->amount : -(float) $t->amount);
+        ->where('date', '>', $today)
+        ->orderBy('date')
+        ->get(['id', 'type', 'amount', 'date', 'created_at', 'reference_type', 'reference_id', 'description']);
+    out('future_dated_count', $future->count());
+    out('future_dated_sum_signed', round($future->sum(fn ($t) => $t->type === 'credit' ? (float) $t->amount : -(float) $t->amount), 2));
+    out('future_dated_rows', $future->toArray());
 
-    $diff = round($reconstructed - (float) $acc->current_balance, 2);
+    // Sum of active transactions with date < today (used for opening-as-of-today)
+    $beforeToday = Transaction::withoutShopScope()->where('account_id', $acc->id)
+        ->where('status', 'active')->where('date', '<', $today)
+        ->get()->sum(fn ($t) => $t->type === 'credit' ? (float) $t->amount : -(float) $t->amount);
+    out('sum_before_today', round((float) $beforeToday, 2));
 
-    if (abs($diff) > 0.01) {
-        out('MISMATCH_account', [
-            'id' => $acc->id,
-            'shop_id' => $acc->shop_id,
-            'name' => $acc->name,
-            'opening_balance' => (float) $acc->opening_balance,
-            'current_balance' => (float) $acc->current_balance,
-            'reconstructed_from_transactions' => round($reconstructed, 2),
-            'diff' => $diff,
-        ]);
+    // Sum of active transactions with date == today
+    $onToday = Transaction::withoutShopScope()->where('account_id', $acc->id)
+        ->where('status', 'active')->where('date', '=', $today)
+        ->get()->sum(fn ($t) => $t->type === 'credit' ? (float) $t->amount : -(float) $t->amount);
+    out('sum_on_today', round((float) $onToday, 2));
 
-        // Check for any daily_closings rows for this account (could explain
-        // a stale opening-balance snapshot feeding inlineOpeningBalance()).
-        $closings = DailyClosing::withoutShopScope()->where('account_id', $acc->id)
-            ->orderByDesc('date')->get(['id', 'date', 'closing_balance', 'locked_at']);
-        out('  closings_for_this_account', $closings->toArray());
-
-        // Check transaction status breakdown (are there non-active ones that
-        // should still count, e.g. 'voided' without a reversing entry?)
-        $statusBreakdown = Transaction::withoutShopScope()->where('account_id', $acc->id)
-            ->select('status', DB::raw('count(*) as cnt'), DB::raw('sum(amount) as total'))
-            ->groupBy('status')->get();
-        out('  status_breakdown', $statusBreakdown->toArray());
-
-        // Check transaction type breakdown beyond credit/debit (any other type value?)
-        $typeBreakdown = Transaction::withoutShopScope()->where('account_id', $acc->id)
-            ->select('type', DB::raw('count(*) as cnt'))
-            ->groupBy('type')->get();
-        out('  type_breakdown', $typeBreakdown->toArray());
-
-        // Date range / most recent transactions
-        $recent = Transaction::withoutShopScope()->where('account_id', $acc->id)
-            ->orderByDesc('created_at')->limit(5)
-            ->get(['id', 'type', 'amount', 'status', 'date', 'created_at', 'updated_at', 'source_type', 'source_id']);
-        out('  recent_transactions', $recent->toArray());
-
-        // Total count of transactions
-        out('  total_transaction_count', Transaction::withoutShopScope()->where('account_id', $acc->id)->count());
-
-        // Check soft-deletes if model uses them
-        if (in_array(\Illuminate\Database\Eloquent\SoftDeletes::class, class_uses_recursive(Transaction::class))) {
-            $trashedCount = Transaction::withoutShopScope()->where('account_id', $acc->id)->onlyTrashed()->count();
-            out('  trashed_transaction_count', $trashedCount);
-        } else {
-            out('  transaction_model_uses_soft_deletes', false);
-        }
-    }
+    out('reconstructed_opening_as_of_today', round((float) $acc->opening_balance + (float) $beforeToday, 2));
+    out('reconstructed_realtime (opening+before+on+future)', round((float) $acc->opening_balance + (float) $beforeToday + (float) $onToday + (float) $future->sum(fn ($t) => $t->type === 'credit' ? (float) $t->amount : -(float) $t->amount), 2));
 }
 
 echo "out: DONE\n";
