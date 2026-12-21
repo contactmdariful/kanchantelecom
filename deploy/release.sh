@@ -114,7 +114,25 @@ chmod -R ug+rwx storage bootstrap/cache
 echo "== Flipping current symlink to new release =="
 ln -sfn "$NEW_RELEASE" "$APP_ROOT/current"
 
-echo "== Pruning old releases (keeping last 5) =="
-cd "$RELEASES_DIR" && ls -1t | tail -n +6 | xargs -r rm -rf
+echo "== Pruning old releases (keeping last 5, and never one less than 10 minutes old) =="
+# Straight count-based pruning (keep last 5, delete the rest immediately) is
+# unsafe: LiteSpeed's lsphp worker processes are long-lived and keep
+# OPcache-compiled bytecode + open file handles pointing at whatever release
+# directory they last served from. A burst of deploys in a short window (as
+# happened once - several in ~15 minutes from unrelated pushes before
+# deploy.yml had a paths-ignore filter) can rm -rf a release a still-running
+# worker is actively using, which crashes that worker on every subsequent
+# request with no Laravel-level error (it dies before the app ever boots)
+# until it's manually recycled. A 10-minute grace period gives workers time
+# to naturally cycle onto newer code (LSAPI recycles workers over time/by
+# request count) before their old release directory can be deleted.
+cd "$RELEASES_DIR"
+ls -1t | tail -n +6 | while read -r old_release; do
+  if [ -n "$(find "$old_release" -maxdepth 0 -mmin +10)" ]; then
+    rm -rf "$old_release"
+  else
+    echo "  skipping prune of $old_release (less than 10 minutes old, might still be in use)"
+  fi
+done
 
 echo "== Deploy of $RELEASE_TS complete. Live at: $APP_ROOT/current =="

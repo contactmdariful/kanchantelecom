@@ -13,6 +13,15 @@ name: Deploy to cPanel
 on:
   push:
     branches: [main]
+    # Diagnostic-only workflow files and docs don't change what's served -
+    # redeploying for them is pure risk (see the incident note in release.sh's
+    # pruning step below: enough of these in a short burst can even take the
+    # site down). Only paths that can actually change served behavior should
+    # trigger a real production deploy.
+    paths-ignore:
+      - ".github/workflows/ops-*.yml"
+      - "docs/**"
+      - "**.md"
   workflow_dispatch: {}
 
 concurrency:
