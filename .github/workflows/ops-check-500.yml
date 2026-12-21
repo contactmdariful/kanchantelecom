@@ -5,7 +5,7 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - name: Check release dirs and worker-recycle status
+      - name: Recycle lsphp workers for this account
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.SSH_HOST }}
@@ -15,9 +15,10 @@ jobs:
           passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
           script_stop: false
           script: |
-            echo "=== all release dirs, oldest first, with mtime ==="
-            cd "$HOME/dokan-laravel/releases" && ls -1dt --full-time * | tac
-            echo "=== does release 20261221072922 still exist? ==="
-            ls -la "$HOME/dokan-laravel/releases/20261221072922" 2>&1 | head -5
-            echo "=== opcache status if reachable via artisan tinker ==="
-            cd "$HOME/dokan-laravel/current" && php artisan tinker --execute="echo ini_get('opcache.enable'), ' ', ini_get('opcache.validate_timestamps'), ' ', ini_get('opcache.revalidate_freq');" 2>&1
+            echo "=== lsphp processes owned by this user, before ==="
+            ps -u "$(whoami)" -o pid,etimes,cmd 2>/dev/null | grep -i lsphp | grep -v grep || echo "none found / ps restricted"
+            echo "=== attempting graceful self-recycle (own processes only) ==="
+            pkill -u "$(whoami)" -f lsphp 2>&1 && echo "pkill exit 0 (sent signal)" || echo "pkill failed or no matching procs (exit $?)"
+            sleep 3
+            echo "=== lsphp processes owned by this user, after ==="
+            ps -u "$(whoami)" -o pid,etimes,cmd 2>/dev/null | grep -i lsphp | grep -v grep || echo "none found / ps restricted"
