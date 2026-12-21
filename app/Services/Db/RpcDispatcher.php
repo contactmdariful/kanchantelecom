@@ -256,6 +256,25 @@ class RpcDispatcher
                     (int) ($args['p_offset'] ?? 0),
                 ),
 
+                // Super-Admin "open this shop" impersonation flow (src/pages/Shops.tsx,
+                // src/pages/shop/ShopImpersonate.tsx, src/components/ShopImpersonationBanner.tsx)
+                // — previously entirely unwired. Found/fixed in the 2026-12-22 org/multi-shop audit.
+                'create_shop_impersonation' => app(\App\Services\Admin\ShopImpersonationService::class)->create(
+                    $uid,
+                    $args['p_shop_id'] ?? $args['shop_id'],
+                    $args['p_reason'] ?? $args['reason'] ?? null,
+                ),
+                'consume_shop_impersonation' => app(\App\Services\Admin\ShopImpersonationService::class)->consume(
+                    $uid,
+                    $args['p_token'] ?? $args['token'] ?? null,
+                    $args['p_ip'] ?? $args['ip'] ?? null,
+                    $args['p_ua'] ?? $args['ua'] ?? null,
+                ),
+                'end_shop_impersonation' => app(\App\Services\Admin\ShopImpersonationService::class)->end(
+                    $uid,
+                    $args['p_session_id'] ?? $args['session_id'],
+                ),
+
                 'get_expiry_monitor' => app(\App\Services\Inventory\ExpiryMonitorService::class)->monitor(
                     $uid,
                     $args['_shop_id'] ?? $args['shop_id'],
