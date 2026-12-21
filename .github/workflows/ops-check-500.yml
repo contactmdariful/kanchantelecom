@@ -5,7 +5,7 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - name: Tail latest log lines
+      - name: Check release dirs and worker-recycle status
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.SSH_HOST }}
@@ -15,7 +15,9 @@ jobs:
           passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
           script_stop: false
           script: |
-            echo "=== server time ==="
-            date -u
-            echo "=== last 60 lines of laravel.log (raw tail) ==="
-            tail -n 60 "$HOME/dokan-laravel/current/storage/logs/laravel.log"
+            echo "=== all release dirs, oldest first, with mtime ==="
+            cd "$HOME/dokan-laravel/releases" && ls -1dt --full-time * | tac
+            echo "=== does release 20261221072922 still exist? ==="
+            ls -la "$HOME/dokan-laravel/releases/20261221072922" 2>&1 | head -5
+            echo "=== opcache status if reachable via artisan tinker ==="
+            cd "$HOME/dokan-laravel/current" && php artisan tinker --execute="echo ini_get('opcache.enable'), ' ', ini_get('opcache.validate_timestamps'), ' ', ini_get('opcache.revalidate_freq');" 2>&1
