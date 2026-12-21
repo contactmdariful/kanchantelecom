@@ -1,23 +1,60 @@
 name: "Diagnostic (ops-*, no deploy trigger): verify bundle RPC deployed to disk"
+
 on:
   workflow_dispatch: {}
+
 jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: appleboy/ssh-action@v1.0.3
+      - name: Write probe
+        run: |
+          cat > probe_bundle.php <<'PHPEOF'
+          <?php
+          require __DIR__.'/vendor/autoload.php';
+          $app = require_once __DIR__.'/bootstrap/app.php';
+          $kernel = $app->make(Illuminate\Contracts\Console\Kernel::class);
+          $kernel->bootstrap();
+
+          use Illuminate\Support\Facades\DB;
+
+          // Pick a real user that has an active shop set, so the shop-scoped
+          // queries run against real data instead of throwing "no active shop".
+          $row = DB::table('user_active_shop')->first();
+          if (!$row) {
+              echo "NO user_active_shop ROW FOUND\n";
+              exit(0);
+          }
+          $uid = $row->user_id;
+
+          $d = app(\App\Services\Db\RpcDispatcher::class);
+          $r = $d->dispatch('get_dashboard_overview_bundle', [], $uid);
+          echo "uid={$uid}\n";
+          echo json_encode($r, JSON_PRETTY_PRINT) . "\n";
+          PHPEOF
+      - name: Upload
+        uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.SSH_HOST }}
-          username: ${{ secrets.SSH_USER }}
-          key: ${{ secrets.SSH_KEY }}
           port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          source: "probe_bundle.php"
+          target: "~/deploy_incoming/"
+      - name: Run
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          script_stop: false
           script: |
-            set -x
-            readlink -f ~/dokan-laravel/current
-            grep -n "get_dashboard_overview_bundle" ~/dokan-laravel/current/app/Services/Db/RpcDispatcher.php
-            echo "---tinker direct call---"
-            cd ~/dokan-laravel/current && php artisan tinker --execute="
-              \$d = app(\App\Services\Db\RpcDispatcher::class);
-              \$r = \$d->dispatch('get_dashboard_overview_bundle', [], null);
-              echo json_encode(\$r);
-            "
+            echo "current -> $(readlink -f $HOME/dokan-laravel/current)"
+            grep -n "get_dashboard_overview_bundle" "$HOME/dokan-laravel/current/app/Services/Db/RpcDispatcher.php"
+            echo "---tinker-free direct call---"
+            cp "$HOME/deploy_incoming/probe_bundle.php" "$HOME/dokan-laravel/current/probe_bundle.php"
+            cd "$HOME/dokan-laravel/current" && php probe_bundle.php
+            rm -f "$HOME/dokan-laravel/current/probe_bundle.php" "$HOME/deploy_incoming/probe_bundle.php"
