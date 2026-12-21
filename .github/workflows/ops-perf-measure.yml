@@ -1,0 +1,38 @@
+name: "Diagnostic (ops-*, no deploy trigger): measure bundle-service latency"
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Upload probe script
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.CPANEL_HOST }}
+          username: ${{ secrets.CPANEL_SSH_USER }}
+          key: ${{ secrets.CPANEL_SSH_KEY }}
+          port: ${{ secrets.CPANEL_SSH_PORT }}
+          source: "deploy/probe-perf-measure.php"
+          target: "~/deploy_incoming"
+
+      - name: Run probe
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.CPANEL_HOST }}
+          username: ${{ secrets.CPANEL_SSH_USER }}
+          key: ${{ secrets.CPANEL_SSH_KEY }}
+          port: ${{ secrets.CPANEL_SSH_PORT }}
+          script: |
+            set -e
+            PROBE=$(find "$HOME/deploy_incoming" -name "probe-perf-measure.php" | head -1)
+            CURRENT=$(readlink -f ~/dokan.kanchantelecom.com/current || readlink -f ~/kanchantelecom/current)
+            echo "Using release: $CURRENT"
+            cp "$PROBE" "$CURRENT/probe-perf-measure.php"
+            cd "$CURRENT"
+            php probe-perf-measure.php
+            rm -f probe-perf-measure.php
