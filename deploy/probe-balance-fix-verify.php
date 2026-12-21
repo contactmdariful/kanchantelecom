@@ -40,6 +40,15 @@ echo "identical? " . ($single == $singleNoType ? "YES" : "NO -- BUG") . "\n";
 echo "\n=== Overall: $" . ($allOk ? "ALL CHECKS PASSED" : "SOME CHECKS FAILED") . " ===\n";
 
 echo "\n=== Live round-trip of LockDailyClosingService (rolled back) ===\n";
+// AuditLog's shop_id is auto-filled by BelongsToShop's creating() hook from
+// Authz::currentShopId(Auth::id()) -- that needs a real authenticated user
+// in this console context (unlike an actual API request, which Sanctum
+// already authenticates), so set one explicitly to match real production
+// behavior for this test.
+$realUser = \App\Models\User::find($uid);
+if ($realUser) {
+    \Illuminate\Support\Facades\Auth::setUser($realUser);
+}
 DB::beginTransaction();
 try {
     $svc2 = app(\App\Services\Finance\LockDailyClosingService::class);
