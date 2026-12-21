@@ -34,9 +34,16 @@ use Illuminate\Support\Facades\DB;
  *     key in _new_openings - every other account's opening_balance is
  *     left untouched.
  *  4. Recomputes EVERY account's current_balance in the shop (not just
- *     the ones with a new opening) as opening_balance + the signed sum
- *     of its now-remaining transactions - run AFTER the deletes above,
- *     so it reflects the post-deletion ledger.
+ *     the ones with a new opening) via Account::touchBalance() - the
+ *     same status='active'-filtered, non-negative-guarded,
+ *     audit-logged recompute every other balance-affecting write in
+ *     this codebase goes through - run AFTER the deletes above, so it
+ *     reflects the post-deletion ledger. (A raw query-builder
+ *     `UPDATE ... current_balance = opening_balance + SUM(...)` with no
+ *     status filter, matching this RPC's own literal SQL, would NOT
+ *     match the original's real end state: trg_accounts_derive_balance
+ *     always fires inside that same UPDATE and overrides it with the
+ *     guarded, status-filtered value, so that is the behavior to match.)
  *
  * Note: the "before" snapshot rows are captured via Eloquent's own
  * attribute/cast shape (decimals as strings, dates as Y-m-d, etc.)
@@ -102,15 +109,26 @@ class AccountsFreshStartService
                     ->update(['opening_balance' => $newOpening]);
             }
 
-            $accounts = Account::withoutShopScope()->where('shop_id', $shopId)->get(['id', 'opening_balance']);
+            // Recompute every account's current_balance by loading each model
+            // and calling touchBalance() (a plain save()) rather than a
+            // query-builder update(). A builder-level update() bypasses
+            // DerivesAccountBalance's `saving` hook entirely, so it would
+            // (a) skip the non-negative-balance guard the original's
+            // trg_accounts_non_negative_balance trigger enforces on this
+            // exact statement, (b) skip the per-account 'balance_change'
+            // audit-log row the original's trg_accounts_log_balance_change
+            // trigger writes, and (c) persist a raw, unfiltered-by-status
+            // sum instead of the status='active'-filtered one
+            // DerivesAccountBalance actually computes -- in the original,
+            // trg_accounts_derive_balance (BEFORE UPDATE OF current_balance)
+            // always fires inside the same UPDATE and overrides whatever
+            // this function computed with its own ledger-derived value, so
+            // the TRUE original end state is always the guarded,
+            // status-filtered recompute, never this function's raw
+            // arithmetic. touchBalance() reproduces that real end state.
+            $accounts = Account::withoutShopScope()->where('shop_id', $shopId)->get();
             foreach ($accounts as $account) {
-                $sum = Transaction::withoutShopScope()
-                    ->where('account_id', $account->id)
-                    ->selectRaw("COALESCE(SUM(CASE WHEN type = 'credit' THEN amount ELSE -amount END), 0) as net")
-                    ->value('net');
-
-                Account::withoutShopScope()->where('id', $account->id)
-                    ->update(['current_balance' => (float) $account->opening_balance + (float) $sum]);
+                $account->touchBalance();
             }
 
             AuditLog::create([
