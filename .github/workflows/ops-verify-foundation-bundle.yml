@@ -28,6 +28,9 @@ jobs:
           passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
           script_stop: false
           script: |
-            cp "$HOME/deploy_incoming/probe-foundation-bundle.php" "$HOME/dokan-laravel/current/probe-foundation-bundle.php"
+            echo "=== locating uploaded probe ==="
+            find "$HOME/deploy_incoming" -name "probe-foundation-bundle.php"
+            PROBE=$(find "$HOME/deploy_incoming" -name "probe-foundation-bundle.php" | head -1)
+            cp "$PROBE" "$HOME/dokan-laravel/current/probe-foundation-bundle.php"
             cd "$HOME/dokan-laravel/current" && php probe-foundation-bundle.php
             rm -f "$HOME/dokan-laravel/current/probe-foundation-bundle.php"
