@@ -297,7 +297,42 @@ class DashboardOverviewService
             ->orderByDesc('created_at')
             ->limit(5)
             ->get(['id', 'invoice_no', 'date', 'total_amount', 'due_amount', 'status', 'supplier_id'])
-            ->toArray();
+            ->map(function (Purchase $p) {
+                $row = $p->toArray();
+                // Laravel's `date` cast serializes to a full ISO datetime
+                // (2026-01-05T00:00:00.000000Z) by default -- the original
+                // Postgres/PostgREST response, and what the frontend expects,
+                // is a plain YYYY-MM-DD string. Bug fix (deployment-layer,
+                // not a behavior change): this method was never actually
+                // reachable from any route until now, so it was never
+                // exercised against real data before.
+                $row['date'] = $p->date->toDateString();
+
+                return $row;
+            })
+            ->all();
+    }
+
+    /**
+     * Performance-only addition (not a port of any original Supabase RPC):
+     * bundles accountsOverview() + customerDueOverview() + amanatHawlatOverview()
+     * + recentPurchases() -- the four widgets the Dashboard page renders --
+     * into a single response. Each sub-value is byte-for-byte identical to
+     * what its own method already returns; this only collapses four separate
+     * HTTP round trips (each previously a full page-dashboard query) into
+     * one, to reduce request fan-out on worker-constrained shared hosting.
+     * The frontend hooks for each of the four pieces now share this single
+     * query (see useDashboardOverview.ts), so no consuming component needs
+     * to change.
+     */
+    public function overviewBundle(?string $uid): array
+    {
+        return [
+            'accounts' => $this->accountsOverview($uid),
+            'customerDue' => $this->customerDueOverview($uid),
+            'amanat' => $this->amanatHawlatOverview($uid),
+            'recentPurchases' => $this->recentPurchases($uid),
+        ];
     }
 
     private function shop(?string $uid): string

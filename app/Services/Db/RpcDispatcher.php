@@ -271,6 +271,9 @@ class RpcDispatcher
 
                 'audit_imei_integrity' => app(\App\Services\Audit\ImeiIntegrityAuditService::class)->audit($uid),
                 'get_erp_cash_overview' => app(\App\Services\Reports\DashboardOverviewService::class)->erpCashOverview($uid),
+                // Performance-only bundle (not an original Supabase RPC name): see
+                // DashboardOverviewService::overviewBundle() doc comment.
+                'get_dashboard_overview_bundle' => app(\App\Services\Reports\DashboardOverviewService::class)->overviewBundle($uid),
                 'get_erp_financial_summary' => app(\App\Services\Reports\ErpFinancialSummaryService::class)->summary(
                     $args['_from_date'] ?? $args['from_date'] ?? null,
                     $args['_to_date'] ?? $args['to_date'] ?? null,
