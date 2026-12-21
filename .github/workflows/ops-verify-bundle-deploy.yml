@@ -1,5 +1,6 @@
 name: "Diagnostic (ops-*, no deploy trigger): verify bundle RPC deployed to disk"
-on: workflow_dispatch: {}
+on:
+  workflow_dispatch: {}
 jobs:
   check:
     runs-on: ubuntu-latest
