@@ -10,12 +10,12 @@ use App\Models\PersonalLedgerPerson;
 use App\Models\Product;
 use App\Models\Purchase;
 use App\Models\Sale;
-use App\Models\SaleItem;
 use App\Models\Supplier;
 use App\Services\Authz;
 use App\Services\BdDate;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Faithful Laravel port of the dashboard-overview data the React frontend's
@@ -498,9 +498,16 @@ class DashboardOverviewService
         $from = array_key_first($buckets).'-01';
         $to = $todayCarbon->copy()->addMonth()->startOfMonth()->toDateString();
 
+        // Aggregated server-side with GROUP BY instead of pulling every
+        // individual sale/purchase/expense row of the 7-month window into
+        // PHP just to sum them by month - same totals, far fewer rows over
+        // the wire as transaction volume grows. (Measured: this method was
+        // ~143ms avg / 300ms p95 against production data, the single
+        // slowest part of the dashboard secondary bundle by a wide margin,
+        // before this change - see deploy/probe-perf-measure.php.)
         $apply = function (string $field, $rows) use (&$buckets) {
             foreach ($rows as $r) {
-                $k = substr($r->date, 0, 7);
+                $k = $r->ym;
                 if (isset($buckets[$k])) {
                     $buckets[$k][$field] += (float) $r->total;
                 }
@@ -509,13 +516,16 @@ class DashboardOverviewService
 
         $apply('sales', Sale::where('shop_id', $shopId)->whereIn('status', self::REVENUE_SALE_STATUSES)
             ->whereBetween('date', [$from, $to])
-            ->selectRaw('date, total_amount as total')->get());
+            ->selectRaw("DATE_FORMAT(date, '%Y-%m') as ym, SUM(total_amount) as total")
+            ->groupBy('ym')->get());
         $apply('purchase', Purchase::where('shop_id', $shopId)->whereIn('status', ['confirmed', 'received'])
             ->whereBetween('date', [$from, $to])
-            ->selectRaw('date, total_amount as total')->get());
+            ->selectRaw("DATE_FORMAT(date, '%Y-%m') as ym, SUM(total_amount) as total")
+            ->groupBy('ym')->get());
         $apply('expense', Expense::where('shop_id', $shopId)
             ->whereBetween('date', [$from, $to])
-            ->selectRaw('date, amount as total')->get());
+            ->selectRaw("DATE_FORMAT(date, '%Y-%m') as ym, SUM(amount) as total")
+            ->groupBy('ym')->get());
 
         return array_values($buckets);
     }
@@ -534,31 +544,28 @@ class DashboardOverviewService
             return [];
         }
 
-        $rows = SaleItem::whereIn('sale_id', $saleIds)
-            ->whereNotNull('product_id')
-            ->with('product:id,name,model')
-            ->get(['product_id', 'quantity', 'total']);
+        // Aggregated, sorted and limited to 10 in SQL instead of pulling
+        // every sale_item row of the month into PHP just to group/sort them
+        // - same per-product totals and same top-10-by-qty ordering, just
+        // pushed down to the database. leftJoin (not join) so a sale item
+        // whose product was later deleted still gets its own group, exactly
+        // as the original PHP map kept every product_id regardless.
+        $rows = DB::table('sale_items')
+            ->leftJoin('products', 'products.id', '=', 'sale_items.product_id')
+            ->whereIn('sale_items.sale_id', $saleIds)
+            ->whereNotNull('sale_items.product_id')
+            ->selectRaw('sale_items.product_id as product_id, products.name as name, products.model as model, SUM(sale_items.quantity) as qty, SUM(sale_items.total) as revenue')
+            ->groupBy('sale_items.product_id', 'products.name', 'products.model')
+            ->orderByDesc('qty')
+            ->limit(10)
+            ->get();
 
-        $map = [];
-        foreach ($rows as $it) {
-            $key = $it->product_id;
-            if (! isset($map[$key])) {
-                $p = $it->product;
-                $map[$key] = [
-                    'product_id' => $key,
-                    'name' => trim(($p->name ?? 'Unknown').($p->model ? ' '.$p->model : '')),
-                    'qty' => 0.0,
-                    'revenue' => 0.0,
-                ];
-            }
-            $map[$key]['qty'] += (float) $it->quantity;
-            $map[$key]['revenue'] += (float) $it->total;
-        }
-
-        $items = array_values($map);
-        usort($items, fn ($a, $b) => $b['qty'] <=> $a['qty']);
-
-        return array_slice($items, 0, 10);
+        return $rows->map(fn ($r) => [
+            'product_id' => $r->product_id,
+            'name' => trim(($r->name ?? 'Unknown').($r->model ? ' '.$r->model : '')),
+            'qty' => (float) $r->qty,
+            'revenue' => (float) $r->revenue,
+        ])->values()->all();
     }
 
     private function shop(?string $uid): string
