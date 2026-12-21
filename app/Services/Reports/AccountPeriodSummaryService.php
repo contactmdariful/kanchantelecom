@@ -30,6 +30,31 @@ use App\Services\Authz;
  *   edge case is reproduced here rather than "fixed" into a stricter
  *   per-shop scope, since it was already the original's own behavior.
  *
+ * $accountType (new, NOT present in the original Postgres function --
+ * added 2026-12-21 as part of the client-reported "opening/closing
+ * balance vs real-time balance don't match" audit): when the caller
+ * filters the Daily Financial report by account type without picking
+ * one specific account, src/pages/DailyFinancial.tsx's "real-time total
+ * balance" tile sums ONLY accounts of that type
+ * (accounts.account_type = filter), but this RPC -- in BOTH the
+ * original Postgres function and the first faithful Laravel port --
+ * always aggregated across every account of the shop regardless of
+ * type, since the original function never accepted a type filter at
+ * all. Verified live in production: for a shop with accounts split
+ * across cash/bank/mobile_banking/mobile_recharge, this produced a
+ * large, persistent, easily-reproduced mismatch between the displayed
+ * opening/closing balance and the real-time balance total whenever an
+ * account-type filter was active with no specific account selected --
+ * exactly the symptom reported. Since this is a real, large,
+ * consistently-reproducible accounting-report inconsistency (not an
+ * edge case), it is fixed here by accepting an optional account_type
+ * filter and applying it to the same account set used for both the
+ * opening-balance aggregation and the inflow/outflow transaction sum,
+ * so the two numbers the user compares are always computed over the
+ * same set of accounts. Passing null (the default) reproduces the
+ * original's unfiltered behavior exactly -- no change for any existing
+ * caller that doesn't pass this new argument.
+ *
  * Both branches use withoutShopScope() throughout: Account/Transaction/
  * DailyClosing all carry the BelongsToShop/ShopScope global scope, which
  * for an authenticated non-super-admin caller with no active shop forces
@@ -41,7 +66,7 @@ use App\Services\Authz;
  */
 class AccountPeriodSummaryService
 {
-    public function run(?string $callerId, ?string $accountId, string $dateFrom, string $dateTo): array
+    public function run(?string $callerId, ?string $accountId, string $dateFrom, string $dateTo, ?string $accountType = null): array
     {
         if ($accountId) {
             $opening = $this->inlineOpeningBalance($accountId, $dateFrom);
@@ -65,6 +90,9 @@ class AccountPeriodSummaryService
             $accountsQuery = Account::withoutShopScope();
             if ($shopId !== null) {
                 $accountsQuery->where('shop_id', $shopId);
+            }
+            if ($accountType !== null && $accountType !== '') {
+                $accountsQuery->where('account_type', $accountType);
             }
             $accountIds = $accountsQuery->pluck('id');
 

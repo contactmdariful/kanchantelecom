@@ -137,7 +137,15 @@ class CollectCustomerBulkDueService
                 'reference_type' => 'customer_bulk_payment',
                 'reference_id' => $customerId,
                 'description' => $note ?? ('Due payment from '.($customer->name ?: 'Customer')),
-                'date' => now()->toDateString(),
+                // Original schema default for transactions.date is bd_today()
+                // (Asia/Dhaka calendar day) -- use the same explicit helper
+                // every other write path in this codebase uses for this
+                // column, instead of now()->toDateString() (which happens to
+                // agree with it only because APP_TIMEZONE is already set to
+                // Asia/Dhaka in production; this keeps the code correct even
+                // if that config ever changes, and matches due_collections'
+                // date a few lines above in this same method).
+                'date' => \App\Services\BdDate::today(),
                 'created_by' => $uid,
             ]);
 

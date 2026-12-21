@@ -322,6 +322,17 @@ class RpcDispatcher
                     $uid,
                     $args['_id'] ?? $args['id'],
                 ),
+                // lock_daily_closing(_payload jsonb): PostgREST's single-jsonb-
+                // parameter convention means the whole request body IS
+                // _payload, so $args here already holds every field the
+                // frontend sends (_date, _account_id, _opening_balance, ...) --
+                // pass it straight through rather than destructuring it, since
+                // LockDailyClosingService reads the same keys the original
+                // function reads off _payload.
+                'lock_daily_closing' => app(\App\Services\Finance\LockDailyClosingService::class)->run(
+                    $uid,
+                    $args,
+                ),
                 'hard_delete_account' => app(\App\Services\Finance\HardDeleteAccountService::class)->delete(
                     $uid,
                     $args['_account_id'] ?? $args['account_id'],
@@ -435,6 +446,13 @@ class RpcDispatcher
                     $args['_account_id'] ?? $args['account_id'] ?? null,
                     $args['_date_from'] ?? $args['date_from'],
                     $args['_date_to'] ?? $args['date_to'],
+                    // New optional arg (not in the original Postgres function --
+                    // see AccountPeriodSummaryService's docblock): lets the
+                    // frontend's account-type filter narrow the aggregate branch
+                    // the same way it narrows the real-time balance tile, so the
+                    // two numbers the user compares are always over the same
+                    // account set.
+                    $args['_account_type'] ?? $args['account_type'] ?? null,
                 ),
 
                 'get_monthly_profit_trend' => app(\App\Services\Reports\MonthlyProfitTrendService::class)->run(
