@@ -99,6 +99,9 @@ fi
 echo "== Running migrations =="
 php artisan migrate --force
 
+echo "== Linking public/storage -> storage/app/public (serves the public-disk 'purchase-memos' bucket as static files) =="
+php artisan storage:link --force
+
 echo "== Invalidating cached FK relation map (RelationResolver) in case schema changed =="
 php artisan cache:forget db.foreign_keys || true
 

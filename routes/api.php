@@ -10,6 +10,7 @@ use App\Http\Controllers\Api\PurchasesController;
 use App\Http\Controllers\Api\ReportsController;
 use App\Http\Controllers\Api\ReturnsController;
 use App\Http\Controllers\Api\SalesController;
+use App\Http\Controllers\Api\StorageController;
 use Illuminate\Support\Facades\Route;
 
 Route::post('/auth/register', [AuthController::class, 'register']);
@@ -23,7 +24,26 @@ Route::post('/auth/login', [AuthController::class, 'login']);
 // at all, since it IS the login call.
 Route::post('/functions/{name}', [EdgeFunctionController::class, 'invoke']);
 
+// `supabase.storage.from(bucket)...` equivalent (see
+// App\Services\Storage\ObjectStorageService for why this exists - file
+// storage was never ported from Supabase Storage at all until this route).
+// The streaming route is deliberately public: its Laravel `signed`
+// middleware validates a one-time, time-limited signature baked into the
+// URL itself (createSignedUrl()'s whole point is a link usable with no
+// bearer token, e.g. in a plain <img src>), so it must sit outside
+// auth:sanctum rather than behind it.
+Route::get('/storage/{bucket}/stream/{path}', [StorageController::class, 'stream'])
+    ->where('path', '.*')
+    ->middleware('signed')
+    ->name('storage.stream');
+
 Route::middleware('auth:sanctum')->group(function () {
+    Route::post('/storage/{bucket}/upload', [StorageController::class, 'upload']);
+    Route::post('/storage/{bucket}/remove', [StorageController::class, 'remove']);
+    Route::get('/storage/{bucket}/list', [StorageController::class, 'list']);
+    Route::post('/storage/{bucket}/sign', [StorageController::class, 'sign']);
+    Route::post('/storage/{bucket}/sign-batch', [StorageController::class, 'signBatch']);
+
     Route::post('/auth/logout', [AuthController::class, 'logout']);
     Route::get('/auth/me', [AuthController::class, 'me']);
     Route::post('/auth/active-shop', [AuthController::class, 'setActiveShop']);
