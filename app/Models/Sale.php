@@ -8,6 +8,7 @@ class Sale extends Model
 {
     use \Illuminate\Database\Eloquent\Concerns\HasUuids;
     use \App\Models\Concerns\SerializesDecimalsAsNumbers;
+    use \App\Models\Concerns\AssignsBusinessInvoiceNo;
     protected $table = "sales";
     public $timestamps = false;
     protected $keyType = "string";
