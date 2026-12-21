@@ -39,3 +39,18 @@
         Header always set Expires "0"
     </FilesMatch>
 </IfModule>
+
+# This server runs LiteSpeed, which has its OWN page cache (LSCache) that
+# sits in front of mod_headers above: a cached hit is served straight from
+# LSCache's store, bytes and headers both, WITHOUT re-running .htaccess at
+# all -- so the Cache-Control block above never even takes effect once an
+# old response has been cached, and a new deploy's index.html/sw.js can
+# keep being invisible to every visitor (even a cold, cookie-less client)
+# until that LSCache entry happens to expire on its own. CacheLookup off
+# tells LiteSpeed never to serve (or populate) its page cache for these
+# paths, so they always come from the files actually on disk.
+<IfModule LiteSpeed>
+    <FilesMatch "^(index\.html|sw\.js|workbox-.*\.js|manifest\.json)$">
+        CacheLookup off
+    </FilesMatch>
+</IfModule>
