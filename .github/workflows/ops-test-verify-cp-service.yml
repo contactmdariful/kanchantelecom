@@ -1,0 +1,43 @@
+name: Ops - Test VerifyCurrentPasswordService logic directly (no HTTP, no UI)
+
+on:
+  workflow_dispatch:
+    inputs:
+      user_id:
+        required: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Test
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          envs: USER_ID
+          script_stop: false
+          script: |
+            cd "$HOME/dokan-laravel/current"
+            echo "== Confirm EdgeFunctionController dispatches verify-current-password =="
+            grep -n "verify-current-password" app/Http/Controllers/Api/EdgeFunctionController.php
+            echo "== Confirm VerifyCurrentPasswordService file is actually deployed =="
+            ls -la app/Services/Auth/VerifyCurrentPasswordService.php
+            echo "== Route check: is /functions/{name} the only route, and not shadowed =="
+            php artisan route:list --path=functions
+            echo "== Direct dispatch through EdgeFunctionController (no HTTP, exact same code path) =="
+            php artisan tinker --execute="
+              \$controller = app(\App\Http\Controllers\Api\EdgeFunctionController::class);
+              \$req = \Illuminate\Http\Request::create('/api/functions/verify-current-password', 'POST', [], [], [], [], json_encode(['body' => ['password' => 'placeholder']]));
+              \$req->headers->set('Content-Type', 'application/json');
+              // Simulate an authenticated caller the same way the real route does.
+              \Illuminate\Support\Facades\Auth::guard('sanctum')->setUser(\App\Models\User::find(getenv('USER_ID')));
+              \$resp = \$controller->invoke(\$req, 'verify-current-password');
+              echo 'status: '.\$resp->getStatusCode().PHP_EOL;
+              echo 'body: '.\$resp->getContent().PHP_EOL;
+            "
+    env:
+      USER_ID: ${{ inputs.user_id }}
