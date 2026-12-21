@@ -5,7 +5,7 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - name: Recycle lsphp workers for this account
+      - name: Check disk usage per release and quota
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.SSH_HOST }}
@@ -15,10 +15,7 @@ jobs:
           passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
           script_stop: false
           script: |
-            echo "=== lsphp processes owned by this user, before ==="
-            ps -u "$(whoami)" -o pid,etimes,cmd 2>/dev/null | grep -i lsphp | grep -v grep || echo "none found / ps restricted"
-            echo "=== attempting graceful self-recycle (own processes only) ==="
-            pkill -u "$(whoami)" -f lsphp 2>&1 && echo "pkill exit 0 (sent signal)" || echo "pkill failed or no matching procs (exit $?)"
-            sleep 3
-            echo "=== lsphp processes owned by this user, after ==="
-            ps -u "$(whoami)" -o pid,etimes,cmd 2>/dev/null | grep -i lsphp | grep -v grep || echo "none found / ps restricted"
+            echo "=== size per release ==="
+            du -sh "$HOME/dokan-laravel/releases/"* 2>/dev/null
+            echo "=== disk quota ==="
+            quota -s 2>&1 || df -h "$HOME" 2>&1
