@@ -1,0 +1,27 @@
+name: Ops - find the actual PHP-FPM toggle function
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          script_stop: false
+          script: |
+            echo "== search for fpm-related perl modules/functions system-wide =="
+            grep -rl "php_fpm" /usr/local/cpanel/Cpanel/API/*.pm 2>/dev/null
+            grep -rln "sub.*fpm" /usr/local/cpanel/Cpanel/PHPFPM* /usr/local/cpanel/Cpanel/API/*.pm 2>/dev/null
+            find /usr/local/cpanel -maxdepth 2 -iname "*PHPFPM*" 2>/dev/null
+            echo "== check php_get_installed_versions full list for an -fpm variant package =="
+            uapi --output=jsonpretty LangPHP php_get_installed_versions 2>&1 | grep -i fpm
+            echo "== check LangPHP.pm for any fpm references =="
+            grep -n -i "fpm" /usr/local/cpanel/Cpanel/API/LangPHP.pm
