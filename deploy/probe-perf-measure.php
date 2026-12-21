@@ -72,3 +72,6 @@ app(DashboardOverviewService::class)->secondaryBundle($userId);
 $log4 = DB::getQueryLog();
 echo "DashboardOverviewService::secondaryBundle issued " . count($log4) . " SQL queries\n";
 
+
+echo "\n--- secondaryBundle full JSON (for before/after correctness diff) ---\n";
+echo json_encode(app(DashboardOverviewService::class)->secondaryBundle($userId), JSON_PRETTY_PRINT) . "\n";
