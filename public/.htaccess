@@ -23,3 +23,19 @@
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteRule ^ index.php [L]
 </IfModule>
+
+# index.html and the Workbox service-worker files must never be cached by
+# the browser or any intermediate proxy/CDN: the SPA's actual code lives in
+# content-hashed /assets/*.js files that index.html references by name, but
+# the service worker (sw.js) itself decides whether a *new* app version is
+# even checked for. A stale cached index.html/sw.js can keep a visitor on an
+# old build indefinitely, even across hard refreshes, since the browser may
+# never re-request them to discover the new version exists. Hashed asset
+# files are safe to cache aggressively (a new build gets new filenames).
+<IfModule mod_headers.c>
+    <FilesMatch "^(index\.html|sw\.js|workbox-.*\.js|manifest\.json)$">
+        Header set Cache-Control "no-cache, no-store, must-revalidate"
+        Header set Pragma "no-cache"
+        Header set Expires "0"
+    </FilesMatch>
+</IfModule>
