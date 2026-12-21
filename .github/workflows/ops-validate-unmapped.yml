@@ -1,4 +1,4 @@
-name: "Diagnostic (ops-*, no deploy trigger): row counts for schema-fix risk check"
+name: "Diagnostic (ops-*, no deploy trigger): validate UNMAPPED text columns before ALTER TABLE"
 
 on:
   workflow_dispatch: {}
