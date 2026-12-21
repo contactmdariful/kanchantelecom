@@ -28,8 +28,8 @@ class ExportHistory extends Model
     ];
 
     protected $casts = [
-        "from_date" => "date",
-        "to_date" => "date",
+        "from_date" => "date:Y-m-d",
+        "to_date" => "date:Y-m-d",
         "metadata" => "array",
         "created_at" => "datetime",
         "row_count" => "integer",

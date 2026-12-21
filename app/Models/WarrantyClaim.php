@@ -33,9 +33,9 @@ class WarrantyClaim extends Model
     ];
 
     protected $casts = [
-        "claim_date" => "date",
-        "resolved_date" => "date",
-        "received_date" => "date",
+        "claim_date" => "date:Y-m-d",
+        "resolved_date" => "date:Y-m-d",
+        "received_date" => "date:Y-m-d",
         "repair_cost" => "decimal:2",
         "created_at" => "datetime"
     ];

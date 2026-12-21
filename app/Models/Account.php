@@ -33,7 +33,7 @@ class Account extends Model
 
     protected $casts = [
         "opening_balance" => "decimal:2",
-        "opening_date" => "date",
+        "opening_date" => "date:Y-m-d",
         "current_balance" => "decimal:2",
         "created_at" => "datetime"
     ];

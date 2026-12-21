@@ -31,7 +31,7 @@ class PurchaseDraft extends Model
     ];
 
     protected $casts = [
-        "date" => "date",
+        "date" => "date:Y-m-d",
         "payload" => "array",
         "total_amount" => "decimal:2",
         "created_at" => "datetime",

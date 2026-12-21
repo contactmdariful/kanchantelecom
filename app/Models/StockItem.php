@@ -36,8 +36,8 @@ class StockItem extends Model
 
     protected $casts = [
         "cost_price" => "decimal:2",
-        "warranty_start_date" => "date",
-        "warranty_end_date" => "date",
+        "warranty_start_date" => "date:Y-m-d",
+        "warranty_end_date" => "date:Y-m-d",
         "created_at" => "datetime",
         "label_printed_at" => "datetime"
     ];

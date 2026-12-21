@@ -40,7 +40,7 @@ class PersonalLedgerTransaction extends Model
     protected $casts = [
         "amount" => "decimal:2",
         "balance_after" => "decimal:2",
-        "date" => "date",
+        "date" => "date:Y-m-d",
         "created_at" => "datetime",
         "updated_at" => "datetime"
     ];

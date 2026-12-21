@@ -38,8 +38,8 @@ class Installment extends Model
         "total_amount" => "decimal:2",
         "remaining_amount" => "decimal:2",
         "monthly_amount" => "decimal:2",
-        "start_date" => "date",
-        "end_date" => "date",
+        "start_date" => "date:Y-m-d",
+        "end_date" => "date:Y-m-d",
         "created_at" => "datetime",
         "installment_count" => "integer",
     ];

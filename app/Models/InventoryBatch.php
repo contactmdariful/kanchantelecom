@@ -31,8 +31,8 @@ class InventoryBatch extends Model
     ];
 
     protected $casts = [
-        "manufacturing_date" => "date",
-        "expiry_date" => "date",
+        "manufacturing_date" => "date:Y-m-d",
+        "expiry_date" => "date:Y-m-d",
         "created_at" => "datetime",
         "updated_at" => "datetime",
         "unit_cost" => "decimal:2",

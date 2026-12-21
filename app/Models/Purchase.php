@@ -36,7 +36,7 @@ class Purchase extends Model
     ];
 
     protected $casts = [
-        "date" => "date",
+        "date" => "date:Y-m-d",
         "total_amount" => "decimal:2",
         "paid_amount" => "decimal:2",
         "due_amount" => "decimal:2",

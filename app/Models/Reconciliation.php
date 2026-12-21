@@ -31,7 +31,7 @@ class Reconciliation extends Model
     ];
 
     protected $casts = [
-        "date" => "date",
+        "date" => "date:Y-m-d",
         "system_balance" => "decimal:2",
         "actual_balance" => "decimal:2",
         "created_at" => "datetime"

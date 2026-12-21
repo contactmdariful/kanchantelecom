@@ -39,7 +39,7 @@ class Sale extends Model
     ];
 
     protected $casts = [
-        "date" => "date",
+        "date" => "date:Y-m-d",
         "subtotal" => "decimal:2",
         "discount_amount" => "decimal:2",
         "total_amount" => "decimal:2",

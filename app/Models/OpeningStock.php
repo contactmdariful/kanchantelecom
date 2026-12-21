@@ -28,7 +28,7 @@ class OpeningStock extends Model
     ];
 
     protected $casts = [
-        "opening_date" => "date",
+        "opening_date" => "date:Y-m-d",
         "created_at" => "datetime",
         "opening_quantity" => "decimal:3",
         "opening_unit_cost" => "decimal:2",

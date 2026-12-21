@@ -32,7 +32,7 @@ class GoodsReceipt extends Model
     ];
 
     protected $casts = [
-        "receive_date" => "date",
+        "receive_date" => "date:Y-m-d",
         "created_at" => "datetime",
         "updated_at" => "datetime",
         "subtotal" => "decimal:2",

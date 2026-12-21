@@ -40,7 +40,7 @@ class DailyClosing extends Model
     ];
 
     protected $casts = [
-        "date" => "date",
+        "date" => "date:Y-m-d",
         "opening_balance" => "decimal:2",
         "closing_balance" => "decimal:2",
         "total_sales" => "decimal:2",

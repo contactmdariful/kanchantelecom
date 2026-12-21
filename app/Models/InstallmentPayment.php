@@ -28,7 +28,7 @@ class InstallmentPayment extends Model
 
     protected $casts = [
         "amount" => "decimal:2",
-        "date" => "date",
+        "date" => "date:Y-m-d",
         "created_at" => "datetime"
     ];
 

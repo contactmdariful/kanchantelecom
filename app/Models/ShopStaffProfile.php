@@ -30,8 +30,8 @@ class ShopStaffProfile extends Model
     ];
 
     protected $casts = [
-        "join_date" => "date",
-        "termination_date" => "date",
+        "join_date" => "date:Y-m-d",
+        "termination_date" => "date:Y-m-d",
         "created_at" => "datetime",
         "updated_at" => "datetime"
     ];

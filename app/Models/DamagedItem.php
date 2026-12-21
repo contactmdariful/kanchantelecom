@@ -31,7 +31,7 @@ class DamagedItem extends Model
 
     protected $casts = [
         "scrap_value" => "decimal:2",
-        "scrapped_date" => "date",
+        "scrapped_date" => "date:Y-m-d",
         "created_at" => "datetime",
         "updated_at" => "datetime"
     ];
