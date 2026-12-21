@@ -1,11 +1,13 @@
 <?php
-// Diagnostic probe v2: find WHY opening==closing(today) != realtime balance
-// for the single real "cash" account. Hypothesis: one or more active
-// transactions on this account have a `date` strictly AFTER today (BD),
-// so they are excluded from both "opening as of today" (date < today) and
-// "today's cash in/out" (dateFrom<=date<=dateTo=today), yet ARE included
-// in accounts.current_balance (which sums ALL active transactions
-// regardless of date). Read-only. Delete after use.
+// Diagnostic probe v3: confirmed the real cash account has active
+// transactions dated today netting -37,680 (cash out), but the frontend's
+// shop-scoped transactions query shows zero for today. Hypothesis: these
+// specific transactions' own shop_id doesn't match the account's shop_id
+// (or the caller's active shop), so the Eloquent shop-scope (BelongsToShop)
+// silently excludes them from the frontend's direct supabase.from()
+// query/QueryExecutor path, while the real-time balance derivation
+// (SyncsAccountBalance/DerivesAccountBalance) recomputes by account_id only
+// and is unaffected by shop scope. Read-only. Delete after use.
 
 require __DIR__.'/vendor/autoload.php';
 $app = require_once __DIR__.'/bootstrap/app.php';
@@ -20,37 +22,48 @@ function out($label, $v) {
 }
 
 $today = \App\Services\BdDate::today();
-out('today', $today);
+$acc = Account::withoutShopScope()->where('account_type', 'cash')->first();
+out('account_id', $acc->id);
+out('account_shop_id', $acc->shop_id);
 
-$accounts = Account::withoutShopScope()->where('account_type', 'cash')->get();
+$todays = Transaction::withoutShopScope()->where('account_id', $acc->id)
+    ->where('status', 'active')->where('date', $today)
+    ->get(['id', 'shop_id', 'type', 'amount', 'date', 'created_at', 'updated_at', 'reference_type', 'reference_id', 'description']);
 
-foreach ($accounts as $acc) {
-    out('account', ['id' => $acc->id, 'name' => $acc->name, 'current_balance' => (float) $acc->current_balance, 'opening_balance' => (float) $acc->opening_balance]);
+out('todays_active_tx_count', $todays->count());
+foreach ($todays as $t) {
+    out('todays_tx', [
+        'id' => $t->id,
+        'shop_id' => $t->shop_id,
+        'shop_id_matches_account' => $t->shop_id === $acc->shop_id,
+        'type' => $t->type,
+        'amount' => (float) $t->amount,
+        'date' => (string) $t->date,
+        'created_at' => (string) $t->created_at,
+        'updated_at' => (string) $t->updated_at,
+        'reference_type' => $t->reference_type,
+        'reference_id' => $t->reference_id,
+        'description' => $t->description,
+    ]);
+}
 
-    // Future-dated active transactions (date > today)
-    $future = Transaction::withoutShopScope()->where('account_id', $acc->id)
-        ->where('status', 'active')
-        ->where('date', '>', $today)
-        ->orderBy('date')
-        ->get(['id', 'type', 'amount', 'date', 'created_at', 'reference_type', 'reference_id', 'description']);
-    out('future_dated_count', $future->count());
-    out('future_dated_sum_signed', round($future->sum(fn ($t) => $t->type === 'credit' ? (float) $t->amount : -(float) $t->amount), 2));
-    out('future_dated_rows', $future->toArray());
-
-    // Sum of active transactions with date < today (used for opening-as-of-today)
-    $beforeToday = Transaction::withoutShopScope()->where('account_id', $acc->id)
-        ->where('status', 'active')->where('date', '<', $today)
-        ->get()->sum(fn ($t) => $t->type === 'credit' ? (float) $t->amount : -(float) $t->amount);
-    out('sum_before_today', round((float) $beforeToday, 2));
-
-    // Sum of active transactions with date == today
-    $onToday = Transaction::withoutShopScope()->where('account_id', $acc->id)
-        ->where('status', 'active')->where('date', '=', $today)
-        ->get()->sum(fn ($t) => $t->type === 'credit' ? (float) $t->amount : -(float) $t->amount);
-    out('sum_on_today', round((float) $onToday, 2));
-
-    out('reconstructed_opening_as_of_today', round((float) $acc->opening_balance + (float) $beforeToday, 2));
-    out('reconstructed_realtime (opening+before+on+future)', round((float) $acc->opening_balance + (float) $beforeToday + (float) $onToday + (float) $future->sum(fn ($t) => $t->type === 'credit' ? (float) $t->amount : -(float) $t->amount), 2));
+// Also check: does the SHOP-SCOPED query (simulating a real authenticated
+// request for the account's own shop) find these rows?
+$user = \App\Models\User::where('id', '!=', null)->whereHas('shopRoles', function ($q) use ($acc) {
+    $q->where('shop_id', $acc->shop_id);
+})->first();
+if ($user) {
+    \Illuminate\Support\Facades\Auth::setUser($user);
+    \App\Services\Authz::setActiveShop($user->id, $acc->shop_id) ?? null;
+    out('probe_user_id', $user->id);
+    try {
+        $scopedCount = Transaction::where('account_id', $acc->id)->where('status', 'active')->where('date', $today)->count();
+        out('shop_scoped_todays_count_as_real_user', $scopedCount);
+    } catch (\Throwable $e) {
+        out('shop_scoped_query_error', $e->getMessage());
+    }
+} else {
+    out('no_user_found_for_shop', true);
 }
 
 echo "out: DONE\n";
