@@ -1,0 +1,52 @@
+name: "Diagnostic (ops-*, no deploy trigger): verify kpi + secondary bundles"
+on:
+  workflow_dispatch: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write probe script
+        run: |
+          cat > probe.php <<'PHPEOF'
+          <?php
+          require __DIR__.'/vendor/autoload.php';
+          $app = require_once __DIR__.'/bootstrap/app.php';
+          $kernel = $app->make(Illuminate\Contracts\Console\Kernel::class);
+          $kernel->bootstrap();
+
+          $uid = DB::table('user_active_shop')->value('user_id');
+          echo "uid: $uid\n";
+          $svc = app(App\Services\Reports\DashboardOverviewService::class);
+
+          echo "=== kpiSalesBundle(today) ===\n";
+          print_r($svc->kpiSalesBundle($uid, 'today'));
+          echo "=== kpiSalesBundle(monthly) ===\n";
+          print_r($svc->kpiSalesBundle($uid, 'monthly'));
+          echo "=== kpiSalesBundle(all) ===\n";
+          print_r($svc->kpiSalesBundle($uid, 'all'));
+          echo "=== secondaryBundle ===\n";
+          print_r($svc->secondaryBundle($uid));
+          PHPEOF
+      - name: Upload probe script
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          source: "probe.php"
+          target: "~/deploy_incoming/"
+      - name: Run probe in the deployed release
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          script_stop: false
+          script: |
+            cp "$HOME/deploy_incoming/probe.php" "$HOME/dokan-laravel/current/probe.php"
+            cd "$HOME/dokan-laravel/current" && php probe.php
+            rm -f "$HOME/dokan-laravel/current/probe.php" "$HOME/deploy_incoming/probe.php"
