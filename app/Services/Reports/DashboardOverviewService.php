@@ -557,6 +557,11 @@ class DashboardOverviewService
             ->selectRaw('sale_items.product_id as product_id, products.name as name, products.model as model, SUM(sale_items.quantity) as qty, SUM(sale_items.total) as revenue')
             ->groupBy('sale_items.product_id', 'products.name', 'products.model')
             ->orderByDesc('qty')
+            // Tiebreaker for equal qty, so the order is stable and
+            // reproducible across requests (MySQL doesn't guarantee an
+            // order among ties without one; the old PHP usort() had the
+            // same ambiguity, driven by incidental row-fetch order).
+            ->orderBy('sale_items.product_id')
             ->limit(10)
             ->get();
 
