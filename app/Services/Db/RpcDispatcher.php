@@ -274,6 +274,10 @@ class RpcDispatcher
                 // Performance-only bundle (not an original Supabase RPC name): see
                 // DashboardOverviewService::overviewBundle() doc comment.
                 'get_dashboard_overview_bundle' => app(\App\Services\Reports\DashboardOverviewService::class)->overviewBundle($uid),
+                // Performance-only bundles (not original Supabase RPC names): see
+                // DashboardOverviewService::kpiSalesBundle()/secondaryBundle() doc comments.
+                'get_dashboard_kpi_bundle' => app(\App\Services\Reports\DashboardOverviewService::class)->kpiSalesBundle($uid, $args['range'] ?? 'today'),
+                'get_dashboard_secondary_bundle' => app(\App\Services\Reports\DashboardOverviewService::class)->secondaryBundle($uid),
                 'get_erp_financial_summary' => app(\App\Services\Reports\ErpFinancialSummaryService::class)->summary(
                     $args['_from_date'] ?? $args['from_date'] ?? null,
                     $args['_to_date'] ?? $args['to_date'] ?? null,

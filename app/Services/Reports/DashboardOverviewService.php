@@ -3,10 +3,15 @@
 namespace App\Services\Reports;
 
 use App\Models\Account;
+use App\Models\Customer;
 use App\Models\Due;
+use App\Models\Expense;
 use App\Models\PersonalLedgerPerson;
+use App\Models\Product;
 use App\Models\Purchase;
 use App\Models\Sale;
+use App\Models\SaleItem;
+use App\Models\Supplier;
 use App\Services\Authz;
 use App\Services\BdDate;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -333,6 +338,210 @@ class DashboardOverviewService
             'amanat' => $this->amanatHawlatOverview($uid),
             'recentPurchases' => $this->recentPurchases($uid),
         ];
+    }
+
+    /**
+     * Performance-only addition (not a port of any original Supabase RPC):
+     * replaces useDashboardData()'s unbounded full-table sales fetch --
+     * every confirmed/partially_returned sale the shop has ever recorded,
+     * paged through client-side via fetchAllRows() just to re-derive three
+     * sums and a 6-row "recent sales" list by filtering in the browser --
+     * with server-side aggregation. This was the single worst offender
+     * found in this audit: an O(all-time sales) full scan on every single
+     * Dashboard page load, every KPI-range click included, that only grows
+     * slower as the shop accumulates more history. The three consumers
+     * (`kpiSalesTotal`/`kpiGrossSales`/`kpiSalesDue`, the "Invoices" count
+     * card, and the recent-sales list) are reproduced exactly; nothing in
+     * the Dashboard UI changes.
+     */
+    public function kpiSalesBundle(?string $uid, string $range): array
+    {
+        $shopId = $this->shop($uid);
+        $today = BdDate::today();
+        $monthStart = Carbon::parse($today)->startOfMonth()->toDateString();
+        $window = $this->kpiRangeWindow($range, $today);
+
+        $kpiQuery = Sale::where('shop_id', $shopId)->whereIn('status', self::REVENUE_SALE_STATUSES);
+        if ($window) {
+            $kpiQuery->whereBetween('date', $window);
+        }
+        $kpi = $kpiQuery->selectRaw(
+            'COALESCE(SUM(total_amount),0) as total, COALESCE(SUM(subtotal),0) as gross, COALESCE(SUM(due_amount),0) as due'
+        )->first();
+
+        $monthlyInvoiceCount = Sale::where('shop_id', $shopId)
+            ->whereIn('status', self::REVENUE_SALE_STATUSES)
+            ->where('date', '>=', $monthStart)
+            ->count();
+
+        $recentSales = Sale::where('shop_id', $shopId)
+            ->whereIn('status', self::REVENUE_SALE_STATUSES)
+            ->with('customer:id,name')
+            ->orderByDesc('created_at')->orderByDesc('id')
+            ->limit(6)
+            ->get(['id', 'date', 'status', 'sale_type', 'subtotal', 'total_amount', 'paid_amount', 'due_amount', 'invoice_no', 'business_invoice_no', 'customer_id'])
+            ->map(function (Sale $s) {
+                $row = $s->toArray();
+                // Same Laravel `date`-cast serialization bug as recentPurchases()
+                // above -- fixed here before this method is ever wired to a route.
+                $row['date'] = $s->date->toDateString();
+                $row['customers'] = $s->customer ? ['name' => $s->customer->name] : null;
+                unset($row['customer']);
+
+                return $row;
+            });
+
+        return [
+            'kpi' => [
+                'total' => (float) $kpi->total,
+                'gross' => (float) $kpi->gross,
+                'due' => (float) $kpi->due,
+            ],
+            'monthlyInvoiceCount' => $monthlyInvoiceCount,
+            'recentSales' => $recentSales->values(),
+        ];
+    }
+
+    /**
+     * Resolves the [start, end] inclusive date window for a KPI range key,
+     * mirroring resolveKpiRange() in src/pages/Dashboard.tsx exactly
+     * (Dhaka-local calendar days; 'all' => null, meaning no date filter).
+     */
+    private function kpiRangeWindow(string $range, string $today): ?array
+    {
+        $todayCarbon = Carbon::parse($today);
+
+        return match ($range) {
+            'today' => [$today, $today],
+            'weekly' => [$todayCarbon->copy()->subDays(6)->toDateString(), $today],
+            'monthly' => [$todayCarbon->copy()->startOfMonth()->toDateString(), $today],
+            'yearly' => [$todayCarbon->copy()->startOfYear()->toDateString(), $today],
+            default => null, // 'all' (and any unrecognized key, defensively)
+        };
+    }
+
+    /**
+     * Performance-only addition (not a port of any original Supabase RPC):
+     * bundles useCounts() + useLegacyDashboardData.ts's four hooks
+     * (usePurchaseDueTotal, useMonthlyBarChart, useRecentlyAddedProducts,
+     * useTopSellingProducts) -- none of which depend on the KPI range
+     * selector, so unlike kpiSalesBundle() this needs no parameters and can
+     * be cached/shared as a single fixed query -- into one response.
+     * Collapses 5 separate round trips into 1.
+     */
+    public function secondaryBundle(?string $uid): array
+    {
+        $shopId = $this->shop($uid);
+        $today = BdDate::today();
+        $startMtd = Carbon::parse($today)->startOfMonth()->toDateString();
+        $endMtd = Carbon::parse($today)->endOfMonth()->toDateString();
+
+        $counts = [
+            'customers' => Customer::where('shop_id', $shopId)->where('status', 'active')->count(),
+            'suppliers' => Supplier::where('shop_id', $shopId)->where('status', 'active')->count(),
+            'purchasesMtd' => Purchase::where('shop_id', $shopId)->where('status', 'confirmed')
+                ->whereBetween('date', [$startMtd, $endMtd])->count(),
+        ];
+
+        $purchaseDueTotal = (float) Purchase::where('shop_id', $shopId)
+            ->whereIn('status', ['confirmed', 'received'])
+            ->where('due_amount', '>', 0)
+            ->sum('due_amount');
+
+        $recentlyAddedProducts = Product::where('shop_id', $shopId)->where('status', 'active')
+            ->orderByDesc('created_at')
+            ->limit(10)
+            ->get(['id', 'item_code', 'name', 'model', 'selling_price', 'created_at']);
+
+        return [
+            'counts' => $counts,
+            'purchaseDueTotal' => $purchaseDueTotal,
+            'monthlyBarChart' => $this->monthlyBarChart($shopId, $today),
+            'recentlyAddedProducts' => $recentlyAddedProducts,
+            'topSellingProducts' => $this->topSellingProducts($shopId, $today),
+        ];
+    }
+
+    /** Last 7 months of purchase/sales/expense totals, aggregated server-side. */
+    private function monthlyBarChart(string $shopId, string $today): array
+    {
+        $months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        $todayCarbon = Carbon::parse($today);
+        $buckets = [];
+        for ($i = 6; $i >= 0; $i--) {
+            $d = $todayCarbon->copy()->subMonths($i);
+            $buckets[$d->format('Y-m')] = [
+                'key' => $d->format('Y-m'),
+                'label' => $months[$d->month - 1].','.$d->year,
+                'purchase' => 0.0,
+                'sales' => 0.0,
+                'expense' => 0.0,
+            ];
+        }
+        $from = array_key_first($buckets).'-01';
+        $to = $todayCarbon->copy()->addMonth()->startOfMonth()->toDateString();
+
+        $apply = function (string $field, $rows) use (&$buckets) {
+            foreach ($rows as $r) {
+                $k = substr($r->date, 0, 7);
+                if (isset($buckets[$k])) {
+                    $buckets[$k][$field] += (float) $r->total;
+                }
+            }
+        };
+
+        $apply('sales', Sale::where('shop_id', $shopId)->whereIn('status', self::REVENUE_SALE_STATUSES)
+            ->whereBetween('date', [$from, $to])
+            ->selectRaw('date, total_amount as total')->get());
+        $apply('purchase', Purchase::where('shop_id', $shopId)->whereIn('status', ['confirmed', 'received'])
+            ->whereBetween('date', [$from, $to])
+            ->selectRaw('date, total_amount as total')->get());
+        $apply('expense', Expense::where('shop_id', $shopId)
+            ->whereBetween('date', [$from, $to])
+            ->selectRaw('date, amount as total')->get());
+
+        return array_values($buckets);
+    }
+
+    /** Top 10 selling products this month by quantity, with revenue -- one join query instead of chunked N+1 lookups. */
+    private function topSellingProducts(string $shopId, string $today): array
+    {
+        $monthStart = Carbon::parse($today)->startOfMonth()->toDateString();
+
+        $saleIds = Sale::where('shop_id', $shopId)
+            ->whereIn('status', self::REVENUE_SALE_STATUSES)
+            ->where('date', '>=', $monthStart)
+            ->pluck('id');
+
+        if ($saleIds->isEmpty()) {
+            return [];
+        }
+
+        $rows = SaleItem::whereIn('sale_id', $saleIds)
+            ->whereNotNull('product_id')
+            ->with('product:id,name,model')
+            ->get(['product_id', 'quantity', 'total']);
+
+        $map = [];
+        foreach ($rows as $it) {
+            $key = $it->product_id;
+            if (! isset($map[$key])) {
+                $p = $it->product;
+                $map[$key] = [
+                    'product_id' => $key,
+                    'name' => trim(($p->name ?? 'Unknown').($p->model ? ' '.$p->model : '')),
+                    'qty' => 0.0,
+                    'revenue' => 0.0,
+                ];
+            }
+            $map[$key]['qty'] += (float) $it->quantity;
+            $map[$key]['revenue'] += (float) $it->total;
+        }
+
+        $items = array_values($map);
+        usort($items, fn ($a, $b) => $b['qty'] <=> $a['qty']);
+
+        return array_slice($items, 0, 10);
     }
 
     private function shop(?string $uid): string
