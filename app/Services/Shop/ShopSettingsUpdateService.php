@@ -83,11 +83,33 @@ class ShopSettingsUpdateService
         $data['updated_by'] = $callerId;
         unset($data['shop_id']);
 
+        // `email_recipients` and `pos_preferences` are both cast `array`
+        // on the ShopSetting model (see $casts) - Eloquent's ArrayCast
+        // ALREADY json_encode()s whatever value it's given on save. Manually
+        // json_encode()-ing them here first, before $settings->fill($data),
+        // meant the model cast then encoded that *string* a second time
+        // ('["a@b.com"]' became '"[\"a@b.com\"]"' in the DB), so every read
+        // back out decoded to a literal JSON-ish *string*, not an array -
+        // silently corrupting both columns on every single Settings save
+        // (discovered via a live round-trip test during the 2026-12-22
+        // audit: pos_preferences came back as {"scalar":"[]"} and
+        // email_recipients as the literal string "[]" after a save with
+        // unrelated field changes). Just keep the plain PHP array here and
+        // let the model's own cast do the one and only encoding.
         if (isset($data['email_recipients']) && is_array($data['email_recipients'])) {
-            $data['email_recipients'] = json_encode(array_values($data['email_recipients']));
+            $data['email_recipients'] = array_values($data['email_recipients']);
         }
-        if (isset($data['pos_preferences']) && is_array($data['pos_preferences'])) {
-            $data['pos_preferences'] = json_encode($data['pos_preferences']);
+        if (array_key_exists('pos_preferences', $data)) {
+            // `pos_preferences` is a key-value map, not a list - PHP has no
+            // native way to tell an empty JSON object `{}` apart from an
+            // empty array `[]` (json_decode('{}', true) === json_decode('[]',
+            // true) === []), so by the time the request body reaches here an
+            // empty map and an empty list are indistinguishable. Casting to
+            // an object before handing it to Eloquent's `array` cast forces
+            // its json_encode() to always emit `{}` for an empty map (object
+            // syntax), matching what get_shop_settings/ShopSettingsService
+            // and the frontend's zod schema (z.record(...)) both require.
+            $data['pos_preferences'] = (object) ($data['pos_preferences'] ?? []);
         }
 
         // shop_id is the upsert key, not mass-assignable - set it directly
