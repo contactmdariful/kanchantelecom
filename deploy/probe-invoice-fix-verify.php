@@ -63,7 +63,7 @@ try {
         'customer_id' => $lastSale->customer_id,
         'invoice_no' => 'POS-TEMP-PROBE-TEST',
         'date' => \App\Services\BdDate::today(),
-        'sale_type' => 'retail',
+        'sale_type' => 'cash',
         'status' => 'confirmed',
         'subtotal' => 0,
         'discount_amount' => 0,
