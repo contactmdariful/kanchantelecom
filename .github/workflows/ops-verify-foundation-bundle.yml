@@ -32,5 +32,7 @@ jobs:
             find "$HOME/deploy_incoming" -name "probe-foundation-bundle.php"
             PROBE=$(find "$HOME/deploy_incoming" -name "probe-foundation-bundle.php" | head -1)
             cp "$PROBE" "$HOME/dokan-laravel/current/probe-foundation-bundle.php"
-            cd "$HOME/dokan-laravel/current" && php probe-foundation-bundle.php
+            cd "$HOME/dokan-laravel/current"
+            php -d display_errors=1 -d error_reporting=E_ALL probe-foundation-bundle.php 2>&1
+            echo "=== exit code: $? ==="
             rm -f "$HOME/dokan-laravel/current/probe-foundation-bundle.php"
