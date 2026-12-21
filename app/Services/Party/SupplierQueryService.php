@@ -53,7 +53,18 @@ class SupplierQueryService
     }
 
     /**
-     * @return array{rows: array<int, array<string, mixed>>, total_count: int}
+     * The original Postgres function is a SETOF-returning RPC: a flat list
+     * of rows, each carrying the same `total_count` window-count value
+     * (the standard Postgres `COUNT(*) OVER()` pagination pattern). The
+     * frontend (`useSuppliers.ts`) is written against that exact contract -
+     * `data` from `supabase.rpc(...)` IS the array of rows, and
+     * `rows[0]?.total_count` reads the count off the first row. Returning
+     * a wrapped `['rows' => ..., 'total_count' => ...]` object here breaks
+     * that contract (same bug class as the one found and fixed in
+     * CustomerQueryService::list() - "n.reduce is not a function" on the
+     * Suppliers page).
+     *
+     * @return array<int, array<string, mixed>>
      */
     public function list(
         ?string $uid,
@@ -153,6 +164,6 @@ class SupplierQueryService
 
         $paged = $sorted->slice($offset, $limit)->values()->all();
 
-        return ['rows' => $paged, 'total_count' => $totalCount];
+        return $paged;
     }
 }

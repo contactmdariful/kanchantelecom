@@ -37,7 +37,19 @@ class CustomerQueryService
      * computed balance, group name, and last transaction (sale or due
      * collection) timestamp, is_system-pinned-first ordering.
      *
-     * @return array{rows: array<int, array<string, mixed>>, total_count: int}
+     * The original Postgres function is a SETOF-returning RPC: it returns a
+     * flat list of rows, each carrying the same `total_count` window-count
+     * value (the standard Postgres `COUNT(*) OVER()` pagination pattern).
+     * The frontend (`useCustomersPaginated` in useCustomers.ts) is written
+     * against that exact contract - `data` from `supabase.rpc(...)` IS the
+     * array of rows, and `rows[0]?.total_count` reads the count off the
+     * first row. Returning `['rows' => ..., 'total_count' => ...]` here
+     * instead (a single wrapped object) breaks that contract: `data` then
+     * arrives as a non-array object, so `list.reduce(...)` and any other
+     * array method on the frontend throws "n.reduce is not a function" -
+     * this is the exact bug reported on the Customers page.
+     *
+     * @return array<int, array<string, mixed>>
      */
     public function list(
         ?string $uid,
@@ -125,6 +137,6 @@ class CustomerQueryService
             ];
         })->values()->all();
 
-        return ['rows' => $rows, 'total_count' => $totalCount];
+        return $rows;
     }
 }
