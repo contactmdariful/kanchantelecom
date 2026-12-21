@@ -1,0 +1,47 @@
+name: Ops - Probe profiles table for a specific user
+
+on:
+  workflow_dispatch:
+    inputs:
+      user_id:
+        description: 'users.id (uuid) to check in profiles'
+        required: true
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run probe against the live released app
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          envs: USER_ID
+          script_stop: false
+          script: |
+            cd "$HOME/dokan-laravel/current"
+            echo "== profiles table: row count total =="
+            php artisan tinker --execute="echo \Illuminate\Support\Facades\DB::table('profiles')->count();"
+            echo
+            echo "== profiles table columns =="
+            php artisan tinker --execute="print_r(\Illuminate\Support\Facades\Schema::getColumnListing('profiles'));"
+            echo "== profiles row for this id (DB::table) =="
+            php artisan tinker --execute="\$r = \Illuminate\Support\Facades\DB::table('profiles')->where('id','${USER_ID}')->first(); var_dump(\$r);"
+            echo "== profiles row count matching this id (raw count, not first) =="
+            php artisan tinker --execute="echo \Illuminate\Support\Facades\DB::table('profiles')->where('id','${USER_ID}')->count();"
+            echo "== any profiles row referencing this id in ANY column (scan) =="
+            php artisan tinker --execute="
+              \$cols = \Illuminate\Support\Facades\Schema::getColumnListing('profiles');
+              foreach (\$cols as \$c) {
+                  try {
+                      \$n = \Illuminate\Support\Facades\DB::table('profiles')->where(\$c, '${USER_ID}')->count();
+                      if (\$n > 0) echo \"match in column \$c: \$n row(s)\n\";
+                  } catch (\Throwable \$e) {}
+              }
+              echo 'scan done';
+            "
+    env:
+      USER_ID: ${{ inputs.user_id }}
