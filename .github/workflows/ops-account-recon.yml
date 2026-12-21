@@ -1,0 +1,33 @@
+name: "Diagnostic (ops-*, no deploy trigger): run account-reconciliation audit against production (read-only)"
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Upload probe script
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          port: ${{ secrets.SSH_PORT }}
+          source: "deploy/probe-account-recon.php"
+          target: "~/deploy_incoming"
+          strip_components: 1
+      - name: Run probe
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          port: ${{ secrets.SSH_PORT }}
+          script: |
+            set -e
+            CURRENT="$HOME/dokan-laravel/current"
+            cp ~/deploy_incoming/probe-account-recon.php "$CURRENT/"
+            cd "$CURRENT"
+            php -d display_errors=1 probe-account-recon.php
+            rm -f probe-account-recon.php
