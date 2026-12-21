@@ -13,7 +13,7 @@ function out($k, $v) { echo "out: $k = " . json_encode($v) . "\n"; }
 $ur = DB::table('user_shop_roles')->where('status', 'active')->first();
 if (!$ur) { out('error', 'no active user_shop_roles row found'); echo "DONE\n"; exit; }
 $user = \App\Models\User::find($ur->user_id);
-Auth::setUser($user);
+\Illuminate\Support\Facades\Auth::setUser($user);
 
 $result = app(\App\Services\Audit\AccountReconciliationAuditService::class)->run($user->id);
 out('total_accounts', count($result));
