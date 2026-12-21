@@ -1,0 +1,29 @@
+name: Ops - try to enable PHP-FPM via account-level uapi (no redeploy)
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          script_stop: false
+          script: |
+            echo "== list uapi modules available (grep for php/lang) =="
+            find /usr/local/cpanel/Cpanel/API -iname "*php*" 2>/dev/null
+            find /usr/local/cpanel/Cpanel/API -iname "*lang*" 2>/dev/null
+            echo "== try LangPHP module =="
+            uapi --output=jsonpretty LangPHP php_get_installed_versions 2>&1 | head -20
+            uapi --output=jsonpretty LangPHP php_get_vhost_versions 2>&1 | head -30
+            echo "== try MultiPHP module names =="
+            uapi --output=jsonpretty Multiphp get_configured_php_versions 2>&1 | head -20
+            echo "== whmapi1 (expected to fail without root/WHM access, just confirming) =="
+            whmapi1 fpm_get_current_php_version domain=dokan.kanchantelecom.com 2>&1 | head -10
