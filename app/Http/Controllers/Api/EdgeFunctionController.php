@@ -7,6 +7,7 @@ use App\Services\Admin\CreateUserService;
 use App\Services\Admin\FreshStockResetService;
 use App\Services\Admin\OrganizationUserService;
 use App\Services\Auth\PortalLoginService;
+use App\Services\Auth\VerifyCurrentPasswordService;
 use App\Services\Shop\ShopAdminActivationService;
 use App\Services\Shop\ShopProvisioningService;
 use App\Services\Shop\ShopSettingsUpdateService;
@@ -42,6 +43,10 @@ class EdgeFunctionController extends Controller
 
         [$status, $responseBody] = match ($name) {
             'sign-in-with-identifier' => $this->signInWithIdentifier($body),
+            'verify-current-password' => (function () use ($callerId, $body) {
+                $r = app(VerifyCurrentPasswordService::class)->verify($callerId, (string) ($body['password'] ?? ''));
+                return [$r['status'], $r['body']];
+            })(),
             'update-shop-settings' => app(ShopSettingsUpdateService::class)->attempt($callerId, $body),
             'send-sms' => app(SendSmsService::class)->send($callerId, $body),
             'activate-shop-admin' => app(ShopAdminActivationService::class)->activate($callerId),

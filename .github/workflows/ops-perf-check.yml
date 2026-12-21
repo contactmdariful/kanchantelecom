@@ -1,0 +1,44 @@
+name: Ops - Performance diagnostic (PHP-FPM/OPcache/MySQL/response times)
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  perf:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          script_stop: false
+          script: |
+            cd "$HOME/dokan-laravel/current"
+            echo "== PHP version + opcache status =="
+            php -v
+            php -r "var_dump(function_exists('opcache_get_status') ? (opcache_get_status(false)['opcache_enabled'] ?? 'unknown') : 'opcache funcs missing');"
+            echo "== .env: APP_DEBUG / APP_ENV / cache drivers =="
+            grep -E "^APP_DEBUG|^APP_ENV|^CACHE_STORE|^CACHE_DRIVER|^SESSION_DRIVER|^QUEUE_CONNECTION|^DB_CONNECTION|^LOG_LEVEL" .env
+            echo "== config/route/event cache status (should exist in production) =="
+            ls -la bootstrap/cache/ 2>/dev/null
+            echo "== Composer autoloader: optimized? =="
+            grep -c "classmap" vendor/composer/autoload_classmap.php 2>/dev/null || echo "n/a"
+            php artisan --version
+            echo "== Timed: plain PHP bootstrap (no DB) =="
+            time php artisan --version > /dev/null
+            echo "== Timed: a real DB-backed endpoint end to end (local curl, bypasses network/TLS/DNS) =="
+            time curl -s -o /dev/null -w "HTTP %{http_code} - total: %{time_total}s (connect: %{time_connect}s, starttransfer: %{time_starttransfer}s)\n" http://127.0.0.1/api/auth/login -X POST -H 'Content-Type: application/json' -d '{"email":"x@x.com","password":"wrong"}'
+            echo "== MySQL: slow query log enabled? basic variables =="
+            php artisan tinker --execute="
+              \$v = \Illuminate\Support\Facades\DB::select(\"SHOW VARIABLES WHERE Variable_name IN ('slow_query_log','long_query_time','max_connections','innodb_buffer_pool_size')\");
+              foreach (\$v as \$row) echo \$row->Variable_name.' = '.\$row->Value.PHP_EOL;
+            "
+            echo "== MySQL: current process list (any locks/long queries right now?) =="
+            php artisan tinker --execute="
+              \$v = \Illuminate\Support\Facades\DB::select('SHOW PROCESSLIST');
+              foreach (\$v as \$row) echo json_encode(\$row).PHP_EOL;
+            "
