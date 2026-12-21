@@ -1,0 +1,36 @@
+name: Ops - incident check 4 (new release contents + rollback prep)
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          script_stop: false
+          script: |
+            cd "$HOME/dokan-laravel"
+            echo "== all releases, oldest to newest, with time =="
+            ls -la releases/
+            echo "== current release contents (is it complete?) =="
+            ls -la current/ | head -20
+            echo "-- vendor/ present? --"
+            ls current/vendor/autoload.php 2>&1
+            echo "-- .env present? (should be a shared symlink) --"
+            ls -la current/.env 2>&1
+            echo "-- storage symlink? --"
+            ls -la current/storage 2>&1
+            echo "-- composer autoload file count sanity --"
+            find current/vendor -maxdepth 1 -type d 2>/dev/null | wc -l
+            echo "== try running php directly in that release dir =="
+            cd current && php artisan --version 2>&1
+            echo "== php error for a basic bootstrap test =="
+            php -r "require 'vendor/autoload.php'; echo 'autoload OK'.PHP_EOL;" 2>&1
