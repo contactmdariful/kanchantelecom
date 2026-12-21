@@ -30,17 +30,10 @@ jobs:
           passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
           port: ${{ secrets.SSH_PORT }}
           script: |
+            set -e
             PROBE=$(find "$HOME/deploy_incoming" -name "probe-perf-measure.php" | head -1)
             CURRENT=$(readlink -f "$HOME/dokan-laravel/current")
-            echo "STEP1 whoami: $(whoami)"
-            echo "STEP2 CURRENT: $CURRENT"
-            echo "STEP3 writable test:"
-            touch "$CURRENT/.probe-write-test" && echo "  write OK" && rm -f "$CURRENT/.probe-write-test"
-            echo "STEP4 copying probe"
-            cp "$PROBE" "$CURRENT/probe-perf-measure.php" && echo "  copy OK"
-            echo "STEP5 php version:"
-            php -v | head -1
-            echo "STEP6 running probe:"
-            cd "$CURRENT" && php probe-perf-measure.php 2>&1
-            echo "STEP7 done, cleaning up"
+            cp "$PROBE" "$CURRENT/probe-perf-measure.php"
+            cd "$CURRENT"
+            php -d display_errors=1 probe-perf-measure.php
             rm -f "$CURRENT/probe-perf-measure.php"
