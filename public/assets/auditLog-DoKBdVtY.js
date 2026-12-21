@@ -1,1 +1,0 @@
-import{s as t}from"./index-BWPLuQoF.js";async function r(i,a,s,e){try{const{data:{user:o}}=await t.auth.getUser();await t.from("audit_logs").insert([{entity_type:i,action:a,entity_id:s??void 0,user_id:o?.id??void 0,details:e??void 0}])}catch{}}export{r as l};
