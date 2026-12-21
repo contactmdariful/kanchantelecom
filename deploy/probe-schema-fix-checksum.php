@@ -93,7 +93,7 @@ try {
 }
 
 try {
-    $r = DB::selectOne("SELECT COUNT(*) as n, SUM(CRC32(CONCAT(IFNULL(CAST(`id` AS CHAR), 'NULL'), '|', IFNULL(CAST(CAST(`purchase_total` AS DECIMAL(24,6)) AS CHAR), 'NULL'), '|', IFNULL(CAST(CAST(`paid_amount` AS DECIMAL(24,6)) AS CHAR), 'NULL'), '|', IFNULL(CAST(CAST(`outstanding_amount` AS DECIMAL(24,6)) AS CHAR), 'NULL')))) as checksum, SUM(CAST(CAST(`purchase_total` AS DECIMAL(24,6)) AS DECIMAL(24,6))) as col2_sum FROM `supplier_purchase_balances`");
+    $r = DB::selectOne("SELECT COUNT(*) as n, SUM(CRC32(CONCAT(IFNULL(CAST(`shop_id` AS CHAR), 'NULL'), '|', IFNULL(CAST(`supplier_id` AS CHAR), 'NULL'), '|', IFNULL(CAST(CAST(`purchase_total` AS DECIMAL(24,6)) AS CHAR), 'NULL'), '|', IFNULL(CAST(CAST(`paid_amount` AS DECIMAL(24,6)) AS CHAR), 'NULL'), '|', IFNULL(CAST(CAST(`outstanding_amount` AS DECIMAL(24,6)) AS CHAR), 'NULL')))) as checksum, SUM(CAST(CAST(`purchase_total` AS DECIMAL(24,6)) AS DECIMAL(24,6))) as col2_sum FROM `supplier_purchase_balances`");
     echo "supplier_purchase_balances: n={$r->n} checksum={$r->checksum} purchase_total_sum={$r->col2_sum}\n";
 } catch (\Throwable $e) {
     echo "supplier_purchase_balances: ERROR " . $e->getMessage() . "\n";
