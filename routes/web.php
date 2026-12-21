@@ -20,7 +20,20 @@ $serveSpa = function () {
         return view('welcome');
     }
 
-    return Response::file($index, ['Content-Type' => 'text/html']);
+    // This route is PHP-routed (not a raw static-file hit, since "/" has no
+    // literal file of that name for Apache/LiteSpeed's `-f` check to match),
+    // so public/.htaccess's no-cache rule for index.html -- which only
+    // covers requests for the literal file -- never applies here. Without
+    // an explicit no-cache header on the RESPONSE ITSELF, LiteSpeed's page
+    // cache (LSCache) was caching this dynamic response and serving a
+    // stale build to every visitor of "/" (and any client-side route
+    // falling through to the {any} catch-all below) for hours after each
+    // deploy, regardless of the file on disk actually changing -- this was
+    // the real, bigger half of the "need to clear cache to see updates"
+    // complaint (the direct-static-asset no-cache headers in .htaccess
+    // were never the part serving most visitors' first request).
+    return Response::file($index, ['Content-Type' => 'text/html'])
+        ->setCache(['no_cache' => true, 'no_store' => true, 'must_revalidate' => true, 'private' => true]);
 };
 
 Route::get('/', $serveSpa);
