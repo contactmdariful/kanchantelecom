@@ -1,0 +1,19 @@
+name: "Diagnostic (ops-*, no deploy trigger): inspect 500 on /dashboard"
+on:
+  workflow_dispatch: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Curl /dashboard and check logs
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          script_stop: false
+          script: |
+            echo "=== tail of laravel.log ==="
+            tail -n 80 "$HOME/dokan-laravel/current/storage/logs/laravel.log" 2>/dev/null || echo "no log file"
