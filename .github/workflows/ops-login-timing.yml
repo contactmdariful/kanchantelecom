@@ -1,0 +1,43 @@
+name: Ops - Time the login call itself, locally on the server
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  time:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Time
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          script_stop: false
+          script: |
+            cd "$HOME/dokan-laravel/current"
+            echo "== Time: PortalLoginService::attempt() in isolation (wrong pw, so no token creation) x3 =="
+            for i in 1 2 3; do
+              php artisan tinker --execute="
+                \$t0 = microtime(true);
+                \$r = app(\App\Services\Auth\PortalLoginService::class)->attempt('kanchantelecom2@gmail.com', 'wrong-pw', 'shop');
+                echo 'elapsed: '.round((microtime(true)-\$t0)*1000).'ms status='.\$r['status'].PHP_EOL;
+              "
+            done
+            echo "== Time: full HTTP request to /api/functions/sign-in-with-identifier via localhost (loopback, no DNS/TLS/internet) x3 =="
+            for i in 1 2 3; do
+              curl -s -o /dev/null -w "HTTP %{http_code} total=%{time_total}s\n" -X POST http://127.0.0.1/api/functions/sign-in-with-identifier \
+                -H 'Host: dokan.kanchantelecom.com' -H 'Content-Type: application/json' -H 'Accept: application/json' \
+                -d '{"body":{"method":"password","identifier":"kanchantelecom2@gmail.com","password":"wrong-pw","portal":"shop"}}'
+            done
+            echo "== bcrypt cost factor comparison: real migrated hash (cost 10) vs admin-set hash (cost 12) =="
+            php artisan tinker --execute="
+              \$u1 = \App\Models\User::where('email','kanchantelecombd@gmail.com')->first();
+              \$u2 = \App\Models\User::where('email','kanchantelecom2@gmail.com')->first();
+              echo 'other-user prefix: '.substr(\$u1->password,0,7).PHP_EOL;
+              echo 'this-user prefix:  '.substr(\$u2->password,0,7).PHP_EOL;
+              \$t0=microtime(true); \Illuminate\Support\Facades\Hash::check('x', \$u1->password); echo 'verify cost10-ish hash: '.round((microtime(true)-\$t0)*1000).'ms'.PHP_EOL;
+              \$t0=microtime(true); \Illuminate\Support\Facades\Hash::check('x', \$u2->password); echo 'verify this-user hash: '.round((microtime(true)-\$t0)*1000).'ms'.PHP_EOL;
+            "
