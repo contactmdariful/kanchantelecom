@@ -34,8 +34,8 @@
 # files are safe to cache aggressively (a new build gets new filenames).
 <IfModule mod_headers.c>
     <FilesMatch "^(index\.html|sw\.js|workbox-.*\.js|manifest\.json)$">
-        Header set Cache-Control "no-cache, no-store, must-revalidate"
-        Header set Pragma "no-cache"
-        Header set Expires "0"
+        Header always set Cache-Control "no-cache, no-store, must-revalidate"
+        Header always set Pragma "no-cache"
+        Header always set Expires "0"
     </FilesMatch>
 </IfModule>
