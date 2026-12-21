@@ -1,0 +1,34 @@
+name: Ops - Verify login with the password just set (one-off)
+
+on:
+  workflow_dispatch:
+    inputs:
+      email:
+        required: true
+      password:
+        required: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Try real login endpoint
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          envs: V_EMAIL,V_PASSWORD
+          script_stop: false
+          script: |
+            cd "$HOME/dokan-laravel/current"
+            php artisan tinker --execute="
+              \$svc = app(\App\Services\Auth\PortalLoginService::class);
+              \$r = \$svc->attempt(getenv('V_EMAIL'), getenv('V_PASSWORD'), 'shop');
+              print_r(\$r);
+            "
+    env:
+      V_EMAIL: ${{ inputs.email }}
+      V_PASSWORD: ${{ inputs.password }}
