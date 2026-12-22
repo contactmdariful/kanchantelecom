@@ -378,4 +378,11 @@ class BusinessCycleTest extends TestCase
         $this->assertSame($rows[0]['id'], $rows[1]['reference_id']);
         $this->assertSame(99400.0, $this->cashBalance());
     }
+
+    public function test_temporary_password_command(): void
+    {
+        $old = $this->admin->password;
+        $this->artisan('user:temp-password', ['email' => 'a@t.test'])->assertSuccessful();
+        $this->assertNotSame($old, $this->admin->fresh()->password);
+    }
 }
