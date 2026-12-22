@@ -69,7 +69,10 @@ class QueryExecutor
     protected function assertIdentifiers(array $spec): void
     {
         foreach ($spec['filters'] ?? [] as $f) {
-            TableAccess::assertIdentifier($f['col'] ?? null);
+            // `relation.column` filters target an embedded resource.
+            foreach (explode('.', (string) ($f['col'] ?? ''), 2) as $part) {
+                TableAccess::assertIdentifier($part);
+            }
         }
         foreach ($spec['order'] ?? [] as $o) {
             TableAccess::assertIdentifier($o['col'] ?? null);
@@ -155,6 +158,14 @@ class QueryExecutor
     {
         foreach ($spec['filters'] ?? [] as $f) {
             $col = $f['col'];
+            if (str_contains($col, '.')) {
+                // Embedded filters only make sense on reads; on a write they
+                // must never silently widen the WHERE clause.
+                if (($spec['action'] ?? null) !== 'select') {
+                    throw new \RuntimeException('Invalid column name');
+                }
+                continue;
+            }
             $op = $f['op'];
             $val = $f['value'];
 
@@ -265,17 +276,18 @@ class QueryExecutor
 
         foreach ($parts as $part) {
             $part = trim($part);
-            // PostgREST embed syntax allows a join-type hint suffix on the
-            // relation name, e.g. `sales!inner(date, status)` or
-            // `accounts!left(name)`. Strip it before matching the plain
-            // relation-name regex below, and remember whether it was
-            // `!inner` so doSelect() can drop parent rows with no match
-            // (inner-join semantics) instead of silently leaving them in
-            // with a null embed, which is the default/`!left` behaviour.
-            if (preg_match('/^([a-zA-Z_0-9]+)!(inner|left)\s*\((.*)\)$/s', $part, $m)) {
-                $embeds[$m[1]] = ['select' => $m[3], 'inner' => $m[2] === 'inner'];
-            } elseif (preg_match('/^([a-zA-Z_0-9]+)\s*\((.*)\)$/s', $part, $m)) {
-                $embeds[$m[1]] = ['select' => $m[2], 'inner' => false];
+            // PostgREST embeds: `[alias:]relation[!fk_hint][!inner|left](columns)`,
+            // e.g. `sales!inner(date)`, `sale:sale_id(id)` or
+            // `exchange_item:stock_items!returns_exchange_stock_item_id_fkey(imei1)`.
+            if (preg_match('/^(?:(\w+):)?(\w+)((?:!\w+)*)\s*\((.*)\)$/s', $part, $m)) {
+                $modifiers = array_filter(explode('!', $m[3]));
+                $hints = array_values(array_diff($modifiers, ['inner', 'left']));
+                $embeds[$m[1] ?: $m[2]] = [
+                    'relation' => $m[2],
+                    'hint' => $hints[0] ?? null,
+                    'inner' => in_array('inner', $modifiers, true),
+                    'select' => $m[4],
+                ];
             } elseif ($part !== '') {
                 $cols[] = $part;
             }
@@ -292,6 +304,8 @@ class QueryExecutor
     {
         $query = $this->baseQuery($table);
         $this->applyFilters($query, $spec);
+        [$cols, $embeds] = $this->parseSelect($spec['select'] ?? null);
+        $embeds = $this->applyEmbedFilters($table, $query, $spec, $embeds);
 
         $count = null;
         if (($spec['count'] ?? null) === 'exact') {
@@ -305,15 +319,21 @@ class QueryExecutor
             return ['data' => null, 'error' => null, 'count' => $count];
         }
 
-        [$cols, $embeds] = $this->parseSelect($spec['select'] ?? null);
-
         // Always fetch real columns (not '*') when we need to resolve
         // embeds too, so we have the FK values to join on even if the
         // frontend's select string omitted them.
         if (!empty($embeds) && $cols === ['*']) {
             $query->select('*');
         } elseif ($cols !== ['*']) {
-            $query->select($cols);
+            // Keep the join keys, or embeds come back null when the caller
+            // did not list the foreign key itself.
+            $keys = [];
+            foreach ($embeds as $name => $embed) {
+                if ($rel = $this->relationFor($table, $name, $embed)) {
+                    $keys[] = $rel['localKey'];
+                }
+            }
+            $query->select(array_values(array_unique([...$cols, ...$keys])));
         }
 
         $this->applyOrder($query, $spec);
@@ -348,6 +368,49 @@ class QueryExecutor
         return ['data' => $rows, 'error' => null, 'count' => $count];
     }
 
+    /**
+     * PostgREST semantics for `.eq("sales.status", ...)`: the filter narrows
+     * the embedded rows, and with `sales!inner(...)` it also narrows the
+     * parents. Done in SQL so counts and limits stay correct.
+     */
+    protected function applyEmbedFilters(string $table, Builder $query, array $spec, array $embeds): array
+    {
+        foreach ($spec['filters'] ?? [] as $f) {
+            if (!str_contains($f['col'], '.')) {
+                continue;
+            }
+            [$name, $col] = explode('.', $f['col'], 2);
+            if (!isset($embeds[$name])) {
+                throw new \RuntimeException("'{$name}' is not an embedded resource in this request");
+            }
+            $embeds[$name]['filters'][] = ['col' => $col] + $f;
+        }
+
+        foreach ($embeds as $name => $embed) {
+            if (!$embed['inner'] || empty($embed['filters']) || !($rel = $this->relationFor($table, $name, $embed))) {
+                continue;
+            }
+            $related = $this->baseQuery($rel['relatedTable']);
+            $this->applyFilters($related, ['action' => 'select', 'filters' => $embed['filters']]);
+            $key = $rel['type'] === 'belongsTo' ? $rel['relatedKey'] : $rel['relatedKeyOnRelated'];
+            $query->whereIn($rel['localKey'], $related->select($key));
+        }
+
+        return $embeds;
+    }
+
+    protected function relationFor(string $table, string $key, array $embed): ?array
+    {
+        $name = $embed['relation'] ?? $key;
+
+        // `profiles:user_id(...)`: both sides point at the auth user.
+        if ($key === 'profiles' && $name === 'user_id') {
+            return ['type' => 'belongsTo', 'localKey' => 'user_id', 'relatedTable' => 'profiles', 'relatedKey' => 'user_id'];
+        }
+
+        return RelationResolver::resolve($table, $name, $embed['hint'] ?? null);
+    }
+
     protected function attachEmbeds(string $table, array $rows, array $embeds): array
     {
         // Tracks which row indexes (by spl_object-free integer position)
@@ -360,8 +423,9 @@ class QueryExecutor
         foreach ($embeds as $embedName => $embedSpec) {
             $innerSelect = $embedSpec['select'];
             $isInner = $embedSpec['inner'];
+            $embedFilters = ['action' => 'select', 'filters' => $embedSpec['filters'] ?? []];
 
-            $rel = RelationResolver::resolve($table, $embedName);
+            $rel = $this->relationFor($table, $embedName, $embedSpec);
             if (!$rel) {
                 foreach ($rows as $i => &$row) {
                     $row[$embedName] = null;
@@ -372,7 +436,8 @@ class QueryExecutor
                 continue;
             }
 
-            [$innerCols,] = $this->parseSelect($innerSelect);
+            [$innerCols, $nested] = $this->parseSelect($innerSelect);
+            $keep = $innerCols === ['*'] ? null : array_flip([...$innerCols, ...array_keys($nested)]);
 
             if ($rel['type'] === 'belongsTo') {
                 $ids = array_values(array_unique(array_filter(array_column($rows, $rel['localKey']))));
@@ -385,13 +450,15 @@ class QueryExecutor
                     }
                     continue;
                 }
-                $related = $this->baseQuery($rel['relatedTable'])
-                    ->whereIn($rel['relatedKey'], $ids)
-                    ->get();
+                $relatedQuery = $this->baseQuery($rel['relatedTable'])->whereIn($rel['relatedKey'], $ids);
+                $this->applyFilters($relatedQuery, $embedFilters);
+                $related = $this->rowsToArray($relatedQuery->get());
+                if ($nested) {
+                    $related = $this->attachEmbeds($rel['relatedTable'], $related, $nested);
+                }
                 $relatedById = [];
                 foreach ($related as $r) {
-                    $r = $this->rowToArray($r);
-                    $relatedById[$r[$rel['relatedKey']]] = $innerCols === ['*'] ? $r : array_intersect_key($r, array_flip($innerCols));
+                    $relatedById[$r[$rel['relatedKey']]] = $keep === null ? $r : array_intersect_key($r, $keep);
                 }
                 foreach ($rows as $i => &$row) {
                     $match = $relatedById[$row[$rel['localKey']] ?? null] ?? null;
@@ -411,14 +478,15 @@ class QueryExecutor
                     }
                     continue;
                 }
-                $related = $this->baseQuery($rel['relatedTable'])
-                    ->whereIn($rel['relatedKeyOnRelated'], $ids)
-                    ->get();
+                $relatedQuery = $this->baseQuery($rel['relatedTable'])->whereIn($rel['relatedKeyOnRelated'], $ids);
+                $this->applyFilters($relatedQuery, $embedFilters);
+                $related = $this->rowsToArray($relatedQuery->get());
+                if ($nested) {
+                    $related = $this->attachEmbeds($rel['relatedTable'], $related, $nested);
+                }
                 $byParent = [];
                 foreach ($related as $r) {
-                    $r = $this->rowToArray($r);
-                    $parentId = $r[$rel['relatedKeyOnRelated']];
-                    $byParent[$parentId][] = $innerCols === ['*'] ? $r : array_intersect_key($r, array_flip($innerCols));
+                    $byParent[$r[$rel['relatedKeyOnRelated']]][] = $keep === null ? $r : array_intersect_key($r, $keep);
                 }
                 foreach ($rows as $i => &$row) {
                     $matches = $byParent[$row[$rel['localKey']] ?? null] ?? [];

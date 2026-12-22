@@ -206,4 +206,27 @@ class BusinessCycleTest extends TestCase
             }
         }
     }
+
+    public function test_reports_can_filter_on_embedded_rows(): void
+    {
+        $this->rpc('post_expense', ['_category' => 'Tea', '_amount' => 100, '_date' => '2026-12-01', '_account_id' => $this->cash->id, '_note' => null]);
+        foreach (['cash' => 1, 'bank' => 0] as $type => $expected) {
+            $r = app(QueryExecutor::class)->run(['table' => 'transactions', 'action' => 'select', 'select' => 'amount, accounts!inner(account_type)', 'count' => 'exact',
+                'filters' => [['col' => 'accounts.account_type', 'op' => 'eq', 'value' => $type]]]);
+            $this->assertNull($r['error'], json_encode($r['error']));
+            $this->assertCount($expected, $r['data']);
+            $this->assertSame($expected, $r['count']);
+        }
+    }
+
+    public function test_nested_and_aliased_embeds_return_data(): void
+    {
+        [$product, $units] = $this->phoneWithStock(1);
+        $r = app(QueryExecutor::class)->run(['table' => 'stock_items', 'action' => 'select', 'select' => 'id, unit:products!inner(name)']);
+        $this->assertSame($product['name'], $r['data'][0]['unit']['name'], json_encode($r));
+        $this->insert('damaged_items', ['stock_item_id' => $units[0], 'reason' => 'broken']);
+        $r = app(QueryExecutor::class)->run(['table' => 'damaged_items', 'action' => 'select', 'select' => 'id, stock_items(barcode, products(name))']);
+        $this->assertNull($r['error'], json_encode($r['error']));
+        $this->assertSame($product['name'], $r['data'][0]['stock_items']['products']['name']);
+    }
 }

@@ -35,6 +35,12 @@ class RelationResolver
 {
     protected static ?array $foreignKeys = null;
 
+    /** Links the screens embed that have no database constraint behind them. */
+    private const VIRTUAL = [
+        ['table' => 'stock_items', 'column' => 'purchase_id', 'refTable' => 'purchases', 'refColumn' => 'id'],
+        ['table' => 'transactions', 'column' => 'reference_id', 'refTable' => 'sales', 'refColumn' => 'id'],
+    ];
+
     /**
      * @return array<int, array{table: string, column: string, refTable: string, refColumn: string}>
      */
@@ -44,7 +50,7 @@ class RelationResolver
             return self::$foreignKeys;
         }
 
-        return self::$foreignKeys = Cache::rememberForever('db.foreign_keys', function () {
+        return self::$foreignKeys = array_merge(Cache::rememberForever('db.foreign_keys', function () {
             $rows = DB::select(
                 "select
                     kcu.TABLE_NAME as table_name,
@@ -67,7 +73,7 @@ class RelationResolver
             }
 
             return $fks;
-        });
+        }), self::VIRTUAL);
     }
 
     /**
@@ -78,9 +84,25 @@ class RelationResolver
      * Returns a resolution descriptor the QueryExecutor can use to fetch
      * the related rows, or null if no relationship could be determined.
      */
-    public static function resolve(string $baseTable, string $embedName): ?array
+    public static function resolve(string $baseTable, string $embedName, ?string $hint = null): ?array
     {
         $fks = self::all();
+
+        // An explicit column (`sale_id`) or constraint hint
+        // (`returns_exchange_stock_item_id_fkey`) picks that exact key.
+        $column = $hint
+            ? preg_replace(['/^'.preg_quote($baseTable, '/').'_/', '/_fkey$/'], '', $hint)
+            : $embedName;
+        foreach ($fks as $fk) {
+            if ($fk['table'] === $baseTable && $fk['column'] === $column) {
+                return [
+                    'type' => 'belongsTo',
+                    'localKey' => $fk['column'],
+                    'relatedTable' => $fk['refTable'],
+                    'relatedKey' => $fk['refColumn'],
+                ];
+            }
+        }
 
         // Case 1: baseTable has a column referencing embedName (belongsTo).
         // e.g. sales.customer_id -> customers ; embed name "customers" or "customer".
