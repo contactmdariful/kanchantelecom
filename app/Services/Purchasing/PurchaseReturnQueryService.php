@@ -68,7 +68,7 @@ class PurchaseReturnQueryService
         $totalCount = (clone $query)->count();
 
         $rows = $query
-            ->orderByDesc('purchase_returns.created_at')
+            ->orderByDesc('purchase_returns.created_at')->orderBy('purchase_returns.id')
             ->limit($limit)
             ->offset($offset)
             ->get([

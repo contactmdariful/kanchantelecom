@@ -284,4 +284,33 @@ class BusinessCycleTest extends TestCase
         $this->rpc('inv_set_opening_stock', ['_shop_id' => $this->shop->id, '_product_id' => $p['id'], '_quantity' => 3, '_unit_cost' => 1000, '_opening_date' => '2026-12-01', '_notes' => null]);
         $this->rpc('inv_adjust_stock', ['_shop_id' => $this->shop->id, '_product_id' => $p['id'], '_direction' => 'decrease', '_reason' => 'loss', '_quantity' => 1, '_unit_cost' => 1000, '_notes' => null]);
     }
+
+    public function test_paging_never_skips_or_repeats_stock_with_equal_timestamps(): void
+    {
+        [$p] = $this->phoneWithStock(0);
+        $rows = [];
+        for ($i = 0; $i < 2500; $i++) {
+            $rows[] = ['id' => (string) \Illuminate\Support\Str::uuid(), 'shop_id' => $this->shop->id, 'product_id' => $p['id'], 'status' => 'in_stock', 'created_at' => '2026-12-01 10:00:00'];
+        }
+        foreach (array_chunk($rows, 500) as $chunk) {
+            \Illuminate\Support\Facades\DB::table('stock_items')->insert($chunk);
+        }
+        $seen = [];
+        for ($page = 0; $page < 3; $page++) {
+            $r = app(QueryExecutor::class)->run(['table' => 'stock_items', 'action' => 'select', 'select' => 'id, status', 'order' => [['col' => 'created_at', 'ascending' => false]], 'range' => [$page * 1000, $page * 1000 + 999]]);
+            $this->assertNull($r['error'], json_encode($r['error']));
+            foreach ($r['data'] as $row) {
+                $seen[$row['id']] = true;
+            }
+        }
+        $this->assertCount(2500, $seen);
+    }
+
+    public function test_paged_reports_run(): void
+    {
+        $this->phoneWithStock(1);
+        $this->rpc('get_erp_sales_report', ['_shop_id' => $this->shop->id]);
+        $this->rpc('list_customers_with_balance', ['_shop_id' => $this->shop->id]);
+        $this->rpc('pur_list_returns', ['_shop_id' => $this->shop->id]);
+    }
 }

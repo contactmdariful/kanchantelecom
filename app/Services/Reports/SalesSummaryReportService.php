@@ -274,7 +274,8 @@ class SalesSummaryReportService
             COALESCE(s.business_invoice_no, s.invoice_no)
         SQL;
 
-        $sql .= " LIMIT {$limit} OFFSET {$offset}";
+        // Unique last key so pages never overlap.
+        $sql .= ", s.id LIMIT {$limit} OFFSET {$offset}";
 
         $bindings = [
             'shop_id' => $shopId,

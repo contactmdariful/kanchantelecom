@@ -338,6 +338,16 @@ class QueryExecutor
 
         $this->applyOrder($query, $spec);
 
+        // Pages must not overlap. Timestamps here have one-second precision,
+        // so thousands of rows tie and MySQL may order ties differently for
+        // each page, repeating some rows and dropping others.
+        if (!empty($spec['order']) || isset($spec['limit']) || isset($spec['offset']) || isset($spec['range'])) {
+            $key = $query->getModel()->getKeyName();
+            if (is_string($key) && $key !== '') {
+                $query->orderBy($query->getModel()->qualifyColumn($key));
+            }
+        }
+
         if (isset($spec['limit'])) {
             $query->limit((int) $spec['limit']);
         }

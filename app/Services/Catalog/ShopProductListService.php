@@ -62,7 +62,7 @@ class ShopProductListService
         $totalCount = (clone $query)->count();
 
         $rows = $query
-            ->orderByDesc('created_at')
+            ->orderByDesc('created_at')->orderBy('id')
             ->limit(max($limit, 0))
             ->offset(max($offset, 0))
             ->get();

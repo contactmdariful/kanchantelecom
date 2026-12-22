@@ -168,7 +168,7 @@ class OrganizationOverviewService
 
         $total = Shop::count();
 
-        $shops = Shop::orderBy('created_at', 'asc')->limit($limit)->offset($offset)->get();
+        $shops = Shop::orderBy('created_at', 'asc')->orderBy('id')->limit($limit)->offset($offset)->get();
 
         $rows = [];
         foreach ($shops as $s) {

@@ -83,7 +83,7 @@ class CustomerQueryService
 
         $totalCount = (clone $query)->count();
 
-        $customers = $query->orderByDesc('is_system')->orderByDesc('created_at')
+        $customers = $query->orderByDesc('is_system')->orderByDesc('created_at')->orderBy('id')
             ->skip($offset)->take($limit)->get();
 
         $groupNames = CustomerGroup::whereIn('id', $customers->pluck('group_id')->filter()->unique())
