@@ -313,4 +313,21 @@ class BusinessCycleTest extends TestCase
         $this->rpc('list_customers_with_balance', ['_shop_id' => $this->shop->id]);
         $this->rpc('pur_list_returns', ['_shop_id' => $this->shop->id]);
     }
+
+    public function test_stock_history_records_units_entering_and_leaving(): void
+    {
+        [$p] = $this->phoneWithStock(0);
+        $rows = fn (string $type) => \App\Models\InventoryLedger::where('product_id', $p['id'])->where('txn_type', $type)->count();
+
+        $id = $this->buy($p, 500);
+        $this->assertSame(2, $rows('purchase'));
+
+        StockItem::where('purchase_id', $id)->limit(1)->get()->first()->update(['status' => 'damaged']);
+        $this->assertSame(1, $rows('damage'));
+        StockItem::where('purchase_id', $id)->where('status', 'damaged')->update(['status' => 'in_stock']);
+        $this->assertSame(1, $rows('stock_adjustment'));
+
+        $this->rpc('cancel_purchase', ['_purchase_id' => $id]);
+        $this->assertSame(2, $rows('manual_correction'));
+    }
 }

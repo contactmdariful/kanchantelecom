@@ -166,7 +166,11 @@ class UpdateQuickPurchaseService
                     ->delete();
 
                 StockMovement::withoutShopScope()->where('reference_type', 'purchase')->where('reference_id', $purchaseId)->delete();
-                StockItem::withoutShopScope()->where('purchase_id', $purchaseId)->delete();
+                // The purchase's ledger rows were just removed and the units are
+                // recreated below, so these deletes must not log a stock-out.
+                \App\Services\Inventory\StockUnitLedger::muted(
+                    fn () => StockItem::withoutShopScope()->where('purchase_id', $purchaseId)->delete()
+                );
                 PurchaseItem::withoutShopScope()->where('purchase_id', $purchaseId)->delete();
 
                 $step = 'totals_calc';

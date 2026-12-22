@@ -42,6 +42,16 @@ class StockItem extends Model
         "label_printed_at" => "datetime"
     ];
 
+    protected static function booted(): void
+    {
+        static::created(fn (self $unit) => \App\Services\Inventory\StockUnitLedger::created($unit));
+    }
+
+    public function newEloquentBuilder($query)
+    {
+        return new \App\Models\Builders\StockItemBuilder($query);
+    }
+
     public function product()
     {
         return $this->belongsTo(Product::class, "product_id");
