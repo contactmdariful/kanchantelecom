@@ -1,1 +1,0 @@
-import{j as c,d as a}from"./index-6GG4dwDx.js";function m({children:s,className:r,smCols:g=2,lgCols:i=4}){const l={2:"sm:grid-cols-2",3:"sm:grid-cols-3",4:"sm:grid-cols-4"}[g],o={2:"lg:grid-cols-2",3:"lg:grid-cols-3",4:"lg:grid-cols-4"}[i];return c.jsx("div",{className:a("grid grid-cols-2 gap-2.5 sm:gap-3",l,o,r),children:s})}export{m as K};
