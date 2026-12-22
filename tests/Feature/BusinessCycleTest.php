@@ -353,4 +353,29 @@ class BusinessCycleTest extends TestCase
         $this->assertSame('Rahim', $this->customer->fresh()->name);
         $this->assertNull(\App\Models\Category::withoutGlobalScopes()->find($a['id'])->parent_id, json_encode($loop));
     }
+
+    public function test_atomic_batch_saves_everything_or_nothing(): void
+    {
+        $other = Account::create(['name' => 'Bank', 'account_type' => 'bank', 'opening_balance' => 0, 'current_balance' => 0]);
+        $leg = fn (string $account, string $type, float $amount) => ['table' => 'transactions', 'action' => 'insert',
+            'payload' => ['account_id' => $account, 'amount' => $amount, 'type' => $type, 'reference_type' => 'transfer_out']];
+
+        $this->rpc('atomic_batch', ['_ops' => [$leg($this->cash->id, 'debit', 700), $leg($other->id, 'credit', 700)]]);
+        $this->assertSame(99300.0, $this->cashBalance());
+        $this->assertSame(700.0, (float) $other->fresh()->current_balance);
+
+        $r = app(RpcDispatcher::class)->dispatch('atomic_batch', ['_ops' => [
+            $leg($this->cash->id, 'debit', 100),
+            ['table' => 'purchases', 'action' => 'update', 'payload' => ['paid_amount' => 1], 'filters' => [['col' => 'id', 'op' => 'eq', 'value' => 'missing']]],
+        ]], $this->admin->id);
+        $this->assertNotNull($r['error']);
+        $this->assertSame(99300.0, $this->cashBalance());
+
+        $rows = $this->rpc('atomic_batch', ['_ops' => [
+            ['table' => 'reconciliations', 'action' => 'insert', 'payload' => ['account_id' => $this->cash->id, 'system_balance' => 99300, 'actual_balance' => 99400, 'difference' => 100, 'status' => 'adjusted']],
+            ['table' => 'transactions', 'action' => 'insert', 'payload' => ['account_id' => $this->cash->id, 'amount' => 100, 'type' => 'credit', 'reference_type' => 'reconciliation', 'reference_id' => '$ref:0.id']],
+        ]]);
+        $this->assertSame($rows[0]['id'], $rows[1]['reference_id']);
+        $this->assertSame(99400.0, $this->cashBalance());
+    }
 }
