@@ -1,1 +1,0 @@
-import{b as e,j as s}from"./index-BW5Az5M7.js";function o({cap:n,fallback:r=null,children:t}){const{hasCapability:a}=e();return a(n)?s.jsx(s.Fragment,{children:t}):s.jsx(s.Fragment,{children:r})}export{o as C};
