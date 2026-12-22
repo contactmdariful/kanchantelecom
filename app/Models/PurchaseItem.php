@@ -15,6 +15,14 @@ class PurchaseItem extends Model
 
     use \App\Models\Concerns\BelongsToShop;
 
+    protected static function booted(): void
+    {
+        // Port of purchase_items_set_subtotal().
+        static::saving(function ($i) {
+            $i->subtotal = (float) $i->quantity * (float) $i->unit_cost - (float) $i->discount + (float) $i->tax;
+        });
+    }
+
     protected $fillable = [
         "shop_id",
         "purchase_id",

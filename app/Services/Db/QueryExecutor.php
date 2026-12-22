@@ -3,7 +3,6 @@
 namespace App\Services\Db;
 
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -46,7 +45,12 @@ class QueryExecutor
         $action = $spec['action'];
 
         try {
-            return match ($action) {
+            if (!TableAccess::known($table)) {
+                throw new \RuntimeException("permission denied for table {$table}");
+            }
+            $this->assertIdentifiers($spec);
+
+            $handler = fn () => match ($action) {
                 'select' => $this->doSelect($table, $spec),
                 'insert' => $this->doInsert($table, $spec),
                 'update' => $this->doUpdate($table, $spec),
@@ -54,15 +58,66 @@ class QueryExecutor
                 'delete' => $this->doDelete($table, $spec),
                 default => ['data' => null, 'error' => ['message' => "Unknown action: {$action}"], 'count' => null],
             };
+
+            // One request = one atomic statement, as under PostgREST.
+            return $action === 'select' ? $handler() : DB::transaction($handler);
         } catch (\Throwable $e) {
             return ['data' => null, 'error' => ['message' => $e->getMessage()], 'count' => null];
         }
     }
 
-    protected function baseQuery(string $table): Builder|QueryBuilder
+    protected function assertIdentifiers(array $spec): void
     {
-        $model = TableModelMap::newInstance($table);
-        return $model ? $model->newQuery() : DB::table($table);
+        foreach ($spec['filters'] ?? [] as $f) {
+            TableAccess::assertIdentifier($f['col'] ?? null);
+        }
+        foreach ($spec['order'] ?? [] as $o) {
+            TableAccess::assertIdentifier($o['col'] ?? null);
+        }
+        foreach (explode(',', (string) ($spec['or'] ?? '')) as $clause) {
+            $parts = explode('.', $clause, 3);
+            if (count($parts) === 3) {
+                TableAccess::assertIdentifier($parts[0]);
+            }
+        }
+        foreach ($spec['upsertOn'] ?? [] as $col) {
+            TableAccess::assertIdentifier($col);
+        }
+        if (in_array($spec['action'], ['insert', 'update', 'upsert'], true)) {
+            $payload = (array) ($spec['payload'] ?? []);
+            foreach (array_is_list($payload) ? $payload : [$payload] as $row) {
+                foreach (array_keys((array) $row) as $col) {
+                    TableAccess::assertIdentifier($col);
+                }
+            }
+        }
+    }
+
+    protected function baseQuery(string $table): Builder
+    {
+        if (!TableAccess::known($table)) {
+            throw new \RuntimeException("permission denied for table {$table}");
+        }
+
+        return TableAccess::scopeRead($table, TableModelMap::newInstance($table)->newQuery());
+    }
+
+    /** Query for update/delete: visible rows narrowed to writable ones. */
+    protected function writeQuery(string $table, array $spec): Builder
+    {
+        if (empty($spec['filters']) && empty($spec['or'])) {
+            throw new \RuntimeException('UPDATE/DELETE requires a WHERE clause');
+        }
+        $query = TableAccess::scopeWrite($table, TableModelMap::newInstance($table)->newQuery());
+        $this->applyFilters($query, $spec);
+
+        return $query;
+    }
+
+    /** Tables whose model hooks keep account balances correct. */
+    protected function needsModelEvents(string $table): bool
+    {
+        return in_array($table, ['accounts', 'transactions'], true);
     }
 
     /**
@@ -96,7 +151,7 @@ class QueryExecutor
         return $this->rowToArray($rows);
     }
 
-    protected function applyFilters(Builder|QueryBuilder $query, array $spec): void
+    protected function applyFilters(Builder $query, array $spec): void
     {
         foreach ($spec['filters'] ?? [] as $f) {
             $col = $f['col'];
@@ -132,7 +187,7 @@ class QueryExecutor
      * single whereRaw-free OR group. Supports the operators actually used
      * in this codebase: eq, ilike, is (with not. prefix), neq.
      */
-    protected function applyOrDsl(Builder|QueryBuilder $query, string $dsl): void
+    protected function applyOrDsl(Builder $query, string $dsl): void
     {
         $clauses = explode(',', $dsl);
         $query->where(function ($q) use ($clauses) {
@@ -165,7 +220,7 @@ class QueryExecutor
         });
     }
 
-    protected function applyOrder(Builder|QueryBuilder $query, array $spec): void
+    protected function applyOrder(Builder $query, array $spec): void
     {
         foreach ($spec['order'] ?? [] as $o) {
             $query->orderBy($o['col'], ($o['ascending'] ?? true) ? 'asc' : 'desc');
@@ -388,17 +443,16 @@ class QueryExecutor
         $isMany = array_is_list($payload);
         $rowsIn = $isMany ? $payload : [$payload];
 
-        $model = TableModelMap::newInstance($table);
+        if (!TableAccess::canWrite($table, 'insert')) {
+            throw new \RuntimeException("new row violates row-level security policy for table \"{$table}\"");
+        }
+
+        $class = TableModelMap::modelFor($table);
         $inserted = [];
 
         foreach ($rowsIn as $attrs) {
-            if ($model) {
-                $instance = $model::create($attrs);
-                $inserted[] = $instance->fresh()?->toArray() ?? $instance->toArray();
-            } else {
-                DB::table($table)->insert($attrs);
-                $inserted[] = $attrs;
-            }
+            $instance = $class::create(TableAccess::guardPayload($table, $attrs, true));
+            $inserted[] = $instance->getKey() ? ($instance->fresh()?->toArray() ?? $instance->toArray()) : $instance->toArray();
         }
 
         $returning = ($spec['select'] ?? null) !== null;
@@ -409,21 +463,45 @@ class QueryExecutor
 
     protected function doUpdate(string $table, array $spec): array
     {
-        $query = $this->baseQuery($table);
-        $this->applyFilters($query, $spec);
-
-        $matching = (clone $query)->get();
-        $query->update($spec['payload']);
-
         $returning = ($spec['select'] ?? null) !== null;
+        $query = $this->writeQuery($table, $spec);
+        // Same as RLS: a row the caller may not change is simply not matched.
+        $allowed = TableAccess::canWrite($table, 'update');
+        $payload = $allowed ? TableAccess::guardPayload($table, $spec['payload'], false) : [];
+        $keys = [];
+
+        if ($allowed && $payload !== []) {
+            if ($this->needsModelEvents($table)) {
+                foreach ($query->lockForUpdate()->get() as $row) {
+                    $row->forceFill($payload)->save();
+                    $keys[] = $row->getKey();
+                }
+            } else {
+                if ($returning) {
+                    $keyName = TableModelMap::newInstance($table)->getKeyName();
+                    $keys = $keyName ? (clone $query)->pluck($keyName)->all() : [];
+                }
+                $query->update($payload);
+            }
+        }
+
         if (!$returning) {
             return ['data' => null, 'error' => null, 'count' => null];
         }
 
-        // Re-fetch to return updated rows (matches supabase-js's .update().select() behaviour).
-        $refetch = $this->baseQuery($table);
-        $this->applyFilters($refetch, $spec);
-        $rows = $this->rowsToArray($refetch->get());
+        // Re-fetch by primary key: the update may have changed a filtered column.
+        $rows = $keys === []
+            ? []
+            : $this->rowsToArray($this->baseQuery($table)->whereKey($keys)->get());
+
+        if ($spec['single'] ?? false) {
+            return count($rows) === 1
+                ? ['data' => $rows[0], 'error' => null, 'count' => null]
+                : ['data' => null, 'error' => ['message' => 'Expected exactly one row, got '.count($rows)], 'count' => null];
+        }
+        if ($spec['maybeSingle'] ?? false) {
+            return ['data' => $rows[0] ?? null, 'error' => null, 'count' => null];
+        }
 
         return ['data' => $rows, 'error' => null, 'count' => null];
     }
@@ -435,18 +513,41 @@ class QueryExecutor
         $rowsIn = $isMany ? $payload : [$payload];
         $conflictCols = $spec['upsertOn'] ?? ['id'];
 
-        $model = TableModelMap::newInstance($table);
+        $class = TableModelMap::modelFor($table);
         $result = [];
+        $deny = "new row violates row-level security policy for table \"{$table}\"";
 
         foreach ($rowsIn as $attrs) {
-            if ($model) {
-                $keyAttrs = array_intersect_key($attrs, array_flip($conflictCols));
-                $instance = $model::updateOrCreate($keyAttrs, $attrs);
-                $result[] = $instance->fresh()?->toArray() ?? $instance->toArray();
-            } else {
-                DB::table($table)->upsert([$attrs], $conflictCols, array_keys($attrs));
-                $result[] = $attrs;
+            $keyAttrs = array_intersect_key($attrs, array_flip($conflictCols));
+            $existing = null;
+            // Without a complete conflict key this is a plain insert, never
+            // "update whatever row happens to come first".
+            if (count($keyAttrs) === count($conflictCols)) {
+                $query = TableAccess::scopeWrite($table, (new $class)->newQuery());
+                foreach ($keyAttrs as $col => $val) {
+                    $val === null ? $query->whereNull($col) : $query->where($col, $val);
+                }
+                $existing = $query->first();
             }
+
+            if (!TableAccess::canWrite($table, $existing ? 'update' : 'insert')) {
+                throw new \RuntimeException($deny);
+            }
+
+            if ($existing) {
+                $data = TableAccess::guardPayload($table, $attrs, false);
+                if ($existing->getKeyName() && $existing->getKey()) {
+                    $existing->forceFill($data)->save();
+                    $instance = $existing->fresh();
+                } else {
+                    $query->update($data);
+                    $instance = $query->first();
+                }
+            } else {
+                $instance = $class::create(TableAccess::guardPayload($table, $attrs, true));
+                $instance = $instance->getKey() ? ($instance->fresh() ?? $instance) : $instance;
+            }
+            $result[] = $instance?->toArray() ?? $attrs;
         }
 
         return ['data' => $isMany ? $result : ($result[0] ?? null), 'error' => null, 'count' => null];
@@ -454,13 +555,22 @@ class QueryExecutor
 
     protected function doDelete(string $table, array $spec): array
     {
-        $query = $this->baseQuery($table);
-        $this->applyFilters($query, $spec);
-
         $returning = ($spec['select'] ?? null) !== null;
+        $query = $this->writeQuery($table, $spec);
+
+        if (!TableAccess::canWrite($table, 'delete')) {
+            return ['data' => $returning ? [] : null, 'error' => null, 'count' => null];
+        }
+
         $before = $returning ? (clone $query)->get() : null;
 
-        $query->delete();
+        if ($this->needsModelEvents($table)) {
+            foreach ($query->lockForUpdate()->get() as $row) {
+                $row->delete();
+            }
+        } else {
+            $query->delete();
+        }
 
         $data = $returning ? $this->rowsToArray($before) : null;
 

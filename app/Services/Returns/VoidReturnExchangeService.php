@@ -5,6 +5,8 @@ namespace App\Services\Returns;
 use App\Models\AuditLog;
 use App\Models\Due;
 use App\Models\DueCollection;
+use App\Models\DamagedItem;
+use App\Models\SaleItemStockAllocation;
 use App\Models\ReturnItem;
 use App\Models\Sale;
 use App\Models\SalesReturn;
@@ -82,9 +84,31 @@ class VoidReturnExchangeService
 
             foreach ($items as $item) {
                 if ($item->stock_item_id) {
+                    $unit = StockItem::withoutShopScope()->where('id', $item->stock_item_id)->lockForUpdate()->first();
+                    $expected = match ($item->condition) {
+                        'damaged' => 'damaged',
+                        'scrap' => 'scrapped',
+                        default => 'in_stock',
+                    };
+                    // Sold again / sent to the supplier since the return: taking
+                    // it back would silently steal it from that other record.
+                    if ($unit && $unit->status !== $expected) {
+                        throw new \RuntimeException('Cannot void this return: a returned unit has since been sold or moved.');
+                    }
                     StockItem::withoutShopScope()
                         ->where('id', $item->stock_item_id)
                         ->update(['status' => 'sold', 'sale_id' => $return->sale_id]);
+
+                    if ($item->sale_item_id) {
+                        SaleItemStockAllocation::withoutShopScope()->firstOrCreate(
+                            ['stock_item_id' => $item->stock_item_id, 'sale_item_id' => $item->sale_item_id],
+                            ['shop_id' => $shopId, 'sale_id' => $return->sale_id, 'unit_cost' => $item->original_unit_cost ?? 0],
+                        );
+                    }
+                    if (in_array($item->condition, ['damaged', 'scrap'], true)) {
+                        DamagedItem::withoutShopScope()->where('stock_item_id', $item->stock_item_id)
+                            ->where('reason', 'like', 'Customer return%')->delete();
+                    }
                 }
 
                 if ($item->product_id) {
@@ -131,15 +155,30 @@ class VoidReturnExchangeService
                 $sale = Sale::withoutShopScope()->where('id', $return->sale_id)->lockForUpdate()->first();
 
                 if ($sale) {
-                    $restoredPaid = (float) $return->total_return_value
-                        - (float) $return->due_adjustment_amount
-                        - (float) $return->refund_amount;
+                    // Exact mirror of what process_return_exchange took off.
+                    $total = (float) $return->total_return_value;
+                    $dueAdj = (float) $return->due_adjustment_amount;
+                    $applied = max($total - $dueAdj, 0);
+                    $otherReturns = SalesReturn::withoutShopScope()->where('sale_id', $sale->id)
+                        ->where('id', '!=', $returnId)
+                        ->where(fn ($q) => $q->whereNull('is_deleted')->orWhere('is_deleted', false))->exists();
 
-                    $sale->update([
-                        'due_amount' => (float) $sale->due_amount + (float) $return->due_adjustment_amount,
-                        'paid_amount' => (float) $sale->paid_amount + $restoredPaid,
-                        'status' => 'confirmed',
-                    ]);
+                    $sale->subtotal = (float) $sale->subtotal + $total;
+                    $sale->total_amount = (float) $sale->total_amount + $total;
+                    $sale->due_amount = (float) $sale->due_amount + $dueAdj;
+                    $sale->paid_amount = (float) $sale->paid_amount + $applied;
+                    if ((float) ($sale->change_amount ?? 0) > 0) {
+                        $sale->customer_paid = (float) ($sale->customer_paid ?? 0) + $applied;
+                    }
+                    $sale->status = $otherReturns ? 'partially_returned' : 'confirmed';
+                    $sale->save();
+
+                    foreach (Due::withoutShopScope()->where('sale_id', $sale->id)->lockForUpdate()->get() as $due) {
+                        $due->update([
+                            'total_amount' => (float) $due->total_amount + $total,
+                            'paid_amount' => (float) $due->paid_amount + $applied,
+                        ]);
+                    }
 
                     // The note this return wrote on each DueCollection row
                     // (see ProcessReturnExchangeService) is always
@@ -153,10 +192,14 @@ class VoidReturnExchangeService
                     $dues = Due::withoutShopScope()->where('sale_id', $return->sale_id)->lockForUpdate()->get();
 
                     foreach ($dues as $due) {
-                        $resolvedAmount = (float) DueCollection::withoutShopScope()
-                            ->where('due_id', $due->id)
-                            ->where('note', 'like', "Resolved by Return {$returnId}%")
-                            ->sum('amount');
+                        $mine = fn () => DueCollection::withoutShopScope()->where('due_id', $due->id)
+                            ->where(function ($q) use ($returnId, $return) {
+                                $q->where('note', 'like', "Resolved by Return {$returnId}%");
+                                if ($return->business_return_no) {
+                                    $q->orWhere('note', 'like', "Resolved by Return {$return->business_return_no} %");
+                                }
+                            });
+                        $resolvedAmount = (float) $mine()->sum('amount');
 
                         if ($resolvedAmount > 0) {
                             $due->update([
@@ -164,10 +207,7 @@ class VoidReturnExchangeService
                                 'status' => 'pending',
                             ]);
 
-                            DueCollection::withoutShopScope()
-                                ->where('due_id', $due->id)
-                                ->where('note', 'like', "Resolved by Return {$returnId}%")
-                                ->delete();
+                            $mine()->delete();
                         }
                     }
                 }

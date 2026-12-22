@@ -15,6 +15,9 @@ class WarrantyClaim extends Model
 
     use \App\Models\Concerns\BelongsToShop;
 
+    use \App\Models\Concerns\DefaultsBdDate;
+    protected array $bdDateColumns = ['claim_date'];
+
     protected $fillable = [
         "shop_id",
         "stock_item_id",

@@ -28,6 +28,12 @@ class AuthController extends Controller
 {
     public function register(Request $request)
     {
+        // Public sign-up exists only to bootstrap the very first
+        // (super_admin) account. Staff and shop admins are created by an
+        // admin from inside the app; an open endpoint would let anyone on
+        // the internet obtain a logged-in token.
+        abort_if(User::query()->exists(), 403, 'Registration is closed. Ask your administrator for an account.');
+
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')],

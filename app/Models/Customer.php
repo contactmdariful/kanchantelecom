@@ -15,6 +15,21 @@ class Customer extends Model
 
     use \App\Models\Concerns\BelongsToShop;
 
+    protected static function booted(): void
+    {
+        // Port of protect_system_customer().
+        static::updating(function ($c) {
+            if ($c->getOriginal('is_system') && $c->isDirty(['is_system', 'shop_id', 'name', 'status'])) {
+                throw new \RuntimeException('System customer core fields cannot be modified');
+            }
+        });
+        static::deleting(function ($c) {
+            if ($c->is_system) {
+                throw new \RuntimeException('System customer cannot be deleted');
+            }
+        });
+    }
+
     protected $fillable = [
         "shop_id",
         "name",

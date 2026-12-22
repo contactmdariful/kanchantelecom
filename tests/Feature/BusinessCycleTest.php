@@ -1,0 +1,209 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\{Account, Customer, DamagedItem, Due, DueCollection, PersonalLedgerPerson, Product, Purchase, PurchaseItem, Sale, SaleItem, SaleItemStockAllocation, SalesReturn, Shop, StockItem, Supplier, User, UserActiveShop, UserShopRole};
+use App\Services\Db\QueryExecutor;
+use App\Services\Db\RpcDispatcher;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
+use Tests\TestCase;
+
+class BusinessCycleTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private Shop $shop;
+    private User $admin;
+    private Account $cash;
+    private Customer $customer;
+    private Supplier $supplier;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->shop = Shop::create(['name' => 'S', 'code' => 'S1', 'slug' => 's1', 'status' => 'active']);
+        $this->admin = User::create(['name' => 'a', 'email' => 'a@t.test', 'password' => Hash::make('secret123')]);
+        UserShopRole::create(['user_id' => $this->admin->id, 'shop_id' => $this->shop->id, 'role' => 'shop_admin', 'status' => 'active']);
+        UserActiveShop::create(['user_id' => $this->admin->id, 'shop_id' => $this->shop->id]);
+        $this->actingAs($this->admin);
+        $this->cash = Account::create(['name' => 'Cash', 'account_type' => 'cash', 'opening_balance' => 100000, 'current_balance' => 100000]);
+        $this->customer = Customer::create(['name' => 'Rahim', 'phone' => '01700000000']);
+        $this->supplier = Supplier::create(['name' => 'Dealer', 'phone' => '01800000000']);
+    }
+
+    private function rpc(string $fn, array $args): mixed
+    {
+        $r = app(RpcDispatcher::class)->dispatch($fn, $args, $this->admin->id);
+        $this->assertNull($r['error'], $fn.': '.json_encode($r['error']));
+
+        return $r['data'];
+    }
+
+    private function insert(string $table, array $payload): array
+    {
+        $r = app(QueryExecutor::class)->run(['table' => $table, 'action' => 'insert', 'select' => '*', 'single' => true, 'payload' => $payload]);
+        $this->assertNull($r['error'], $table.': '.json_encode($r['error']));
+
+        return $r['data'];
+    }
+
+    private function cashBalance(): float
+    {
+        return (float) $this->cash->fresh()->current_balance;
+    }
+
+    private function phoneWithStock(int $units): array
+    {
+        $p = $this->insert('products', ['name' => 'Phone '.uniqid(), 'selling_price' => 1500, 'purchase_price' => 1000, 'cost_price' => 1000, 'track_type' => 'imei', 'product_type' => 'mobile']);
+        $ids = [];
+        for ($i = 0; $i < $units; $i++) {
+            $ids[] = $this->insert('stock_items', ['product_id' => $p['id'], 'imei1' => uniqid(), 'barcode' => uniqid(), 'cost_price' => 1000, 'status' => 'in_stock'])['id'];
+        }
+
+        return [$p, $ids];
+    }
+
+    private function sell(array $product, string $stockId, float $paid): Sale
+    {
+        $r = $this->rpc('complete_pos_sale', ['_payload' => [
+            'invoice_no' => 'T'.uniqid(), 'customer_id' => $this->customer->id, 'paid_amount' => $paid, 'customer_paid' => $paid,
+            'items' => [['product_id' => $product['id'], 'stock_item_id' => $stockId, 'quantity' => 1, 'unit_price' => 1500]],
+            'payments' => $paid > 0 ? [['account_id' => $this->cash->id, 'amount' => $paid]] : [],
+        ]]);
+
+        return Sale::find($r['sale_id']);
+    }
+
+    public function test_products_get_sequential_codes(): void
+    {
+        [$a] = $this->phoneWithStock(0);
+        [$b] = $this->phoneWithStock(0);
+        $this->assertSame([1, 'PRD-000001'], [$a['item_code'], $a['product_code']]);
+        $this->assertSame([2, 'PRD-000002'], [$b['item_code'], $b['product_code']]);
+    }
+
+    public function test_new_shop_gets_walkin_customer(): void
+    {
+        $this->assertSame(1, Customer::withoutGlobalScopes()->where('shop_id', $this->shop->id)->where('is_system', true)->count());
+    }
+
+    public function test_sale_damaged_return_then_void(): void
+    {
+        [$p, [$unit]] = $this->phoneWithStock(1);
+        $sale = $this->sell($p, $unit, 1000);
+        $this->assertSame(101000.0, $this->cashBalance());
+        $item = SaleItem::where('sale_id', $sale->id)->first();
+
+        $args = ['_payload' => ['sale_id' => $sale->id, 'reason' => 'broken',
+            'return_items' => [['sale_item_id' => $item->id, 'stock_item_id' => $unit, 'quantity' => 1, 'unit_price' => 1500, 'return_price' => 1500, 'condition' => 'damaged']],
+            'payments' => [['account_id' => $this->cash->id, 'amount' => -1000]]]];
+        $ret = $this->rpc('process_return_exchange', $args);
+
+        $this->assertSame(100000.0, $this->cashBalance());
+        $this->assertSame('damaged', StockItem::find($unit)->status);
+        $this->assertSame(1, DamagedItem::count());
+        $this->assertSame('RET-0001', SalesReturn::first()->business_return_no);
+        $this->assertEquals(0, Due::where('sale_id', $sale->id)->value('remaining_amount'));
+
+        $again = app(RpcDispatcher::class)->dispatch('process_return_exchange', $args, $this->admin->id);
+        $this->assertNotNull($again['error'], 'second return must be refused');
+
+        $this->rpc('void_return_exchange', ['_return_id' => $ret['return_id'], '_reason' => 'mistake']);
+        $sale = $sale->fresh();
+        $this->assertEquals([1500, 1000, 500, 'confirmed'], [(float) $sale->total_amount, (float) $sale->paid_amount, (float) $sale->due_amount, $sale->status]);
+        $this->assertSame(101000.0, $this->cashBalance());
+        $this->assertEquals(500, Due::where('sale_id', $sale->id)->value('remaining_amount'));
+        $this->assertSame('sold', StockItem::find($unit)->status);
+        $this->assertSame(0, DamagedItem::count());
+        $this->assertSame(1, SaleItemStockAllocation::where('sale_id', $sale->id)->count());
+    }
+
+    public function test_cancel_sale_restores_stock_money_and_due(): void
+    {
+        [$p, [$unit]] = $this->phoneWithStock(1);
+        $sale = $this->sell($p, $unit, 1000);
+        $this->rpc('cancel_sale', ['_sale_id' => $sale->id]);
+
+        $this->assertSame(100000.0, $this->cashBalance());
+        $this->assertSame('in_stock', StockItem::find($unit)->status);
+        $this->assertSame('resolved', Due::where('sale_id', $sale->id)->value('status'));
+    }
+
+    public function test_installment_payment_and_reconciliation_save(): void
+    {
+        [$p, [$unit]] = $this->phoneWithStock(1);
+        $sale = $this->sell($p, $unit, 500);
+        $inst = $this->insert('installments', ['sale_id' => $sale->id, 'customer_id' => $this->customer->id, 'total_amount' => 1000, 'remaining_amount' => 1000]);
+        $this->insert('installment_payments', ['installment_id' => $inst['id'], 'amount' => 200, 'account_id' => $this->cash->id]);
+        $this->insert('reconciliations', ['account_id' => $this->cash->id, 'system_balance' => 100500, 'actual_balance' => 100500, 'difference' => 0, 'status' => 'matched']);
+        $this->insert('warranty_claims', ['stock_item_id' => $unit, 'issue_description' => 'x', 'status' => 'service_pending']);
+    }
+
+    public function test_damage_and_scrap(): void
+    {
+        [, [$unit]] = $this->phoneWithStock(1);
+        $r = $this->rpc('mark_item_damaged', ['_stock_item_id' => $unit, '_reason' => 'fell']);
+        $this->assertSame('damaged', StockItem::find($unit)->status);
+        $this->rpc('scrap_damaged_item', ['_damaged_item_id' => DamagedItem::first()->id, '_stock_item_id' => $unit]);
+        $this->assertSame('scrapped', StockItem::find($unit)->status);
+    }
+
+    public function test_ledger_and_cash(): void
+    {
+        $person = $this->insert('personal_ledger_people', ['name' => 'Karim', 'phone' => '019']);
+        $mk = fn (string $type, float $amt) => $this->rpc('create_personal_ledger_transaction', ['p_person_id' => $person['id'], 'p_transaction_type' => $type, 'p_amount' => $amt, 'p_account_id' => $this->cash->id]);
+        $bal = fn () => (float) PersonalLedgerPerson::find($person['id'])->current_balance;
+
+        $dep = $mk('deposit', 5000);
+        $mk('withdraw', 2000);
+        $mk('hawlat_given', 4000);
+        $this->assertSame(-1000.0, $bal());
+        $this->assertSame(99000.0, $this->cashBalance());
+
+        $this->rpc('void_personal_ledger_transaction', ['p_transaction_id' => $dep['ledger_transaction_id'], 'p_reason' => 'x']);
+        $this->assertSame(-6000.0, $bal());
+        $this->assertSame(94000.0, $this->cashBalance());
+
+        $c = $this->rpc('post_cash_transaction', ['p_kind' => 'cash_out', 'p_account_id' => $this->cash->id, 'p_amount' => 1000]);
+        $this->assertSame(93000.0, $this->cashBalance());
+        $exp = $this->rpc('post_expense', ['_category' => 'Tea', '_amount' => 100, '_date' => '2026-12-01', '_account_id' => $this->cash->id, '_note' => null]);
+        $this->assertSame(92900.0, $this->cashBalance());
+        $id = is_array($exp) ? ($exp['expense_id'] ?? $exp['id']) : $exp;
+        $this->rpc('void_expense', ['_expense_id' => $id, '_reason' => 'x']);
+        $this->rpc('void_cash_transaction', ['p_transaction_id' => $c['transaction_id'], 'p_reason' => 'x']);
+        $this->assertSame(94000.0, $this->cashBalance());
+    }
+
+    public function test_purchase_payment_and_cancel(): void
+    {
+        [$p] = $this->phoneWithStock(0);
+        $id = $this->rpc('create_quick_purchase', ['_payload' => [
+            'shop_id' => $this->shop->id, 'supplier_id' => $this->supplier->id,
+            'items' => [['product_id' => $p['id'], 'quantity' => 2, 'unit_cost' => 1000, 'units' => [['imei1' => 'A1'], ['imei1' => 'A2']]]],
+            'payments' => [['account_id' => $this->cash->id, 'amount' => 500]],
+        ]]);
+        $id = is_array($id) ? ($id['purchase_id'] ?? reset($id)) : $id;
+
+        $this->assertSame(99500.0, $this->cashBalance());
+        $this->assertSame(2, StockItem::where('purchase_id', $id)->count());
+        $this->assertEquals(1500, $this->rpc('get_supplier_balance', ['_supplier_id' => $this->supplier->id]));
+
+        $this->rpc('cancel_purchase', ['_purchase_id' => $id]);
+        $this->assertSame(100000.0, $this->cashBalance());
+        $this->assertSame(0, StockItem::where('purchase_id', $id)->count());
+        $this->assertEquals(0, $this->rpc('get_supplier_balance', ['_supplier_id' => $this->supplier->id]));
+    }
+
+    public function test_stock_views_answer_the_product_screens(): void
+    {
+        [$product] = $this->phoneWithStock(3);
+        foreach (['v_inventory_current_stock', 'v_batch_expiry_status'] as $view) {
+            $r = app(QueryExecutor::class)->run(['table' => $view, 'action' => 'select', 'select' => '*', 'filters' => [['col' => 'shop_id', 'op' => 'eq', 'value' => $this->shop->id]]]);
+            $this->assertNull($r['error'], $view.': '.json_encode($r['error']));
+            if ($view === 'v_inventory_current_stock') {
+                $this->assertEquals(3, collect($r['data'])->firstWhere('product_id', $product['id'])['available_stock']);
+            }
+        }
+    }
+}

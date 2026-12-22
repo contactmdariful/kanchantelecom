@@ -13,6 +13,24 @@ class Shop extends Model
     public $incrementing = false;
 
 
+    protected static function booted(): void
+    {
+        // Port of create_walkin_for_new_shop() / on activation.
+        static::saved(function ($shop) {
+            if ($shop->status !== 'active') {
+                return;
+            }
+            $exists = Customer::withoutGlobalScopes()->where('shop_id', $shop->id)->where('is_system', true)->exists();
+            if (! $exists) {
+                Customer::create([
+                    'shop_id' => $shop->id, 'name' => 'Walk-in Customer', 'phone' => '',
+                    'customer_type' => 'walkin', 'is_system' => true, 'status' => 'active',
+                    'credit_limit' => 0, 'opening_balance' => 0,
+                ]);
+            }
+        });
+    }
+
     protected $fillable = [
         "code",
         "name",

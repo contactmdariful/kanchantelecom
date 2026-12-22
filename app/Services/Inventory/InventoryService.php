@@ -66,6 +66,7 @@ class InventoryService
             [$ledger, $product] = $this->insertLedgerRow(
                 $uid, $shopId, $productId, $txnType, $quantityIn, $quantityOut,
                 $unitCost, $referenceType, $referenceId, $notes, $batchId, $serialId,
+                $stockItemId !== null,
             );
 
             InventoryMovement::create([
@@ -135,6 +136,7 @@ class InventoryService
         ?string $notes,
         ?string $batchId,
         ?string $serialId,
+        bool $unitAlreadyValidated = false,
     ): array {
         if (! $uid) {
             throw new \RuntimeException('not authenticated');
@@ -154,7 +156,12 @@ class InventoryService
 
         $newBalance = $prev + $quantityIn - $quantityOut;
 
-        if ($quantityOut > 0 && $newBalance < 0 && ! $product->allow_negative_stock) {
+        // Unlike Postgres (where a stock_items trigger fed this ledger), units
+        // added directly by the app have no ledger row, so the running
+        // balance alone would reject real stock. A specific unit has already
+        // been checked by the caller; otherwise count the physical units too.
+        if ($quantityOut > 0 && $newBalance < 0 && ! $product->allow_negative_stock && ! $unitAlreadyValidated
+            && \App\Models\StockItem::where('shop_id', $shopId)->where('product_id', $productId)->where('status', 'in_stock')->count() < $quantityOut) {
             throw new \RuntimeException("insufficient stock (balance {$prev}, requested out {$quantityOut})");
         }
 

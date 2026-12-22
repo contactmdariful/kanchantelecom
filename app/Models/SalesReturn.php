@@ -15,6 +15,22 @@ class SalesReturn extends Model
 
     use \App\Models\Concerns\BelongsToShop;
 
+    protected static function booted(): void
+    {
+        // Port of trg_returns_generate_number().
+        static::creating(function ($r) {
+            if (empty($r->return_no)) {
+                $r->return_no = 'RET-'.now('Asia/Dhaka')->format('Ymd').'-'.substr(str_replace('-', '', (string) \Illuminate\Support\Str::uuid()), 0, 6);
+            }
+            if (empty($r->business_return_no)) {
+                $last = static::withoutGlobalScopes()->where('business_return_no', 'like', 'RET-%')
+                    ->lockForUpdate()->pluck('business_return_no')
+                    ->map(fn ($n) => (int) substr($n, 4))->max() ?? 0;
+                $r->business_return_no = 'RET-'.str_pad((string) ($last + 1), 4, '0', STR_PAD_LEFT);
+            }
+        });
+    }
+
     protected $fillable = [
         "shop_id",
         "sale_id",

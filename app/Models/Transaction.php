@@ -31,6 +31,25 @@ class Transaction extends Model
         'status' => 'active',
     ];
 
+    use \App\Models\Concerns\DefaultsBdDate;
+    protected array $bdDateColumns = ['date'];
+
+    protected static function booted(): void
+    {
+        // Port of enforce_transaction_integrity() (amount) and
+        // enforce_no_active_txn_on_cancelled_sale().
+        static::saving(function ($tx) {
+            if ((float) $tx->amount <= 0) {
+                throw new \RuntimeException('financial_integrity: ledger amount must be greater than zero');
+            }
+            if (($tx->status ?? 'active') === 'active'
+                && in_array($tx->reference_type, ['sale', 'sale_change'], true)
+                && Sale::withoutGlobalScopes()->where('id', $tx->reference_id)->where('status', 'cancelled')->exists()) {
+                throw new \RuntimeException('Cannot post an active ledger entry against a cancelled sale');
+            }
+        });
+    }
+
     protected $fillable = [
         "shop_id",
         "account_id",

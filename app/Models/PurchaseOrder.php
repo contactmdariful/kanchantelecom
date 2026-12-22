@@ -15,6 +15,9 @@ class PurchaseOrder extends Model
 
     use \App\Models\Concerns\BelongsToShop;
 
+    use \App\Models\Concerns\DefaultsBdDate;
+    protected array $bdDateColumns = ['order_date'];
+
     protected $fillable = [
         "shop_id",
         "po_number",

@@ -52,6 +52,15 @@ class RpcDispatcher
     {
         $shopId = Authz::currentShopId($uid);
 
+        // The original Postgres functions name their parameters `_x`, `p_x`
+        // or plain `x`, and the frontend sends exactly those names. Accept
+        // every spelling everywhere so no handler can silently miss one.
+        foreach ($args as $key => $value) {
+            $base = preg_replace('/^(p_|_)/', '', (string) $key);
+            $args[$base] ??= $value;
+            $args['_'.$base] ??= $value;
+        }
+
         try {
             $result = match ($name) {
                 'complete_pos_sale' => app(CompletePosSaleService::class)->run($uid, $args['_payload'] ?? $args['payload'] ?? $args),

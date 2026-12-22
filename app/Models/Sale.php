@@ -16,6 +16,21 @@ class Sale extends Model
 
     use \App\Models\Concerns\BelongsToShop;
 
+    use \App\Models\Concerns\DefaultsBdDate;
+    protected array $bdDateColumns = ['date'];
+
+    protected static function booted(): void
+    {
+        // Port of trg_sales_resolve_cancelled_dues: a cancelled invoice
+        // must not keep showing as customer due.
+        static::updated(function ($sale) {
+            if ($sale->wasChanged('status') && $sale->status === 'cancelled') {
+                Due::withoutGlobalScopes()->where('sale_id', $sale->id)->where('shop_id', $sale->shop_id)
+                    ->update(['status' => 'resolved']);
+            }
+        });
+    }
+
     protected $fillable = [
         "shop_id",
         "customer_id",

@@ -156,6 +156,17 @@ class ProcessReturnExchangeService
                 };
 
                 $released = 0;
+                $lineStockId = null;
+
+                // Never accept back more than was sold on this line, counting
+                // earlier returns (the original only guarded serialised units).
+                $returnedBefore = (float) ReturnItem::where('sale_item_id', $si->id)
+                    ->whereIn('return_id', SalesReturn::withoutShopScope()->where('sale_id', $saleId)
+                        ->where(fn ($q) => $q->whereNull('is_deleted')->orWhere('is_deleted', false))->select('id'))
+                    ->sum('quantity');
+                if ($returnedBefore + $qty > (float) $si->quantity) {
+                    throw new \RuntimeException('Return quantity is more than the quantity still with the customer');
+                }
 
                 if ($prodId !== null) {
                     $allocationsQuery = SaleItemStockAllocation::withoutShopScope()
@@ -187,6 +198,7 @@ class ProcessReturnExchangeService
                         }
 
                         $released++;
+                        $lineStockId = $lineStockId ?? $stockItem->id;
                         $firstStockId = $firstStockId ?? $stockItem->id;
                     }
 
@@ -197,6 +209,7 @@ class ProcessReturnExchangeService
 
                         if ($updated > 0) {
                             $released = 1;
+                            $lineStockId = $stockId;
                             $firstStockId = $firstStockId ?? $stockId;
 
                             if ($condition === 'good') {
@@ -220,7 +233,7 @@ class ProcessReturnExchangeService
 
                 ReturnItem::create([
                     'return_id' => $returnId,
-                    'stock_item_id' => $stockId ?? $firstStockId,
+                    'stock_item_id' => $stockId ?? $lineStockId,
                     'product_id' => $prodId,
                     'variant_id' => $variantId,
                     'quantity' => $qty,

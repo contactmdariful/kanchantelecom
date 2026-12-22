@@ -15,6 +15,9 @@ class InstallmentPayment extends Model
 
     use \App\Models\Concerns\BelongsToShop;
 
+    use \App\Models\Concerns\DefaultsBdDate;
+    protected array $bdDateColumns = ['date'];
+
     protected $fillable = [
         "shop_id",
         "installment_id",

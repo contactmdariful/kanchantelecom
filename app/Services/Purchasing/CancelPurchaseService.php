@@ -103,6 +103,21 @@ class CancelPurchaseService
 
             \App\Models\SupplierPayment::withoutShopScope()->where('purchase_id', $purchaseId)->delete();
 
+            // Money paid while creating/editing the invoice is posted with
+            // reference_type 'purchase'. The original RPC left it in the
+            // ledger, so cancelling never returned it to the account.
+            Transaction::withoutShopScope()
+                ->where('reference_type', 'purchase')
+                ->where('reference_id', $purchaseId)
+                ->where('status', 'active')
+                ->get()
+                ->each(fn (Transaction $tx) => $tx->update([
+                    'status' => 'voided',
+                    'void_reason' => 'Purchase cancelled',
+                    'voided_by' => $uid,
+                    'voided_at' => now(),
+                ]));
+
             StockMovement::withoutShopScope()
                 ->where('reference_type', 'purchase')
                 ->where('reference_id', $purchaseId)

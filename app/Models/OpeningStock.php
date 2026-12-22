@@ -15,6 +15,9 @@ class OpeningStock extends Model
 
     use \App\Models\Concerns\BelongsToShop;
 
+    use \App\Models\Concerns\DefaultsBdDate;
+    protected array $bdDateColumns = ['opening_date'];
+
     protected $fillable = [
         "shop_id",
         "product_id",

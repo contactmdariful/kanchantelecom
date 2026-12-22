@@ -20,6 +20,48 @@ class ReturnItem extends Model
     protected $keyType = "string";
     public $incrementing = false;
 
+    protected static function booted(): void
+    {
+        // Port of trg_return_item_no_double_return().
+        static::creating(function ($item) {
+            if (! $item->stock_item_id) {
+                return;
+            }
+            $already = static::where('stock_item_id', $item->stock_item_id)
+                ->where('sale_item_id', $item->sale_item_id)
+                ->where('return_id', '!=', $item->return_id)
+                ->whereIn('return_id', SalesReturn::withoutGlobalScopes()
+                    ->where(fn ($q) => $q->whereNull('is_deleted')->orWhere('is_deleted', false))
+                    ->where(fn ($q) => $q->whereNull('status')->orWhereNotIn('status', ['voided', 'cancelled']))
+                    ->select('id'))
+                ->exists();
+            if ($already) {
+                throw new \RuntimeException('This item was already returned (damaged items cannot be returned again)');
+            }
+        });
+
+        // Port of trg_return_item_damage_record().
+        static::created(function ($item) {
+            if (! in_array($item->condition, ['damaged', 'scrap'], true) || ! $item->stock_item_id) {
+                return;
+            }
+            if (DamagedItem::withoutGlobalScopes()->where('stock_item_id', $item->stock_item_id)->exists()) {
+                return;
+            }
+            $return = SalesReturn::withoutGlobalScopes()->find($item->return_id);
+            DamagedItem::create([
+                'shop_id' => $return->shop_id,
+                'stock_item_id' => $item->stock_item_id,
+                'reason' => "Customer return ({$item->condition})",
+                'estimated_loss' => (float) $item->original_unit_cost * (float) ($item->quantity ?: 1),
+                'status' => $item->condition === 'scrap' ? 'scrapped' : 'damaged',
+                'scrapped_date' => $item->condition === 'scrap' ? now('Asia/Dhaka')->toDateString() : null,
+                'notes' => 'Return '.($return->business_return_no ?: $return->id),
+                'created_by' => $return->created_by,
+            ]);
+        });
+    }
+
     protected $fillable = [
         "return_id",
         "stock_item_id",

@@ -16,6 +16,9 @@ class Account extends Model
     use \App\Models\Concerns\BelongsToShop;
     use \App\Models\Concerns\DerivesAccountBalance;
 
+    use \App\Models\Concerns\DefaultsBdDate;
+    protected array $bdDateColumns = ['opening_date'];
+
     protected $fillable = [
         "shop_id",
         "name",
