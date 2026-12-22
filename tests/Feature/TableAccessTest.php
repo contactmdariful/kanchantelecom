@@ -91,4 +91,22 @@ class TableAccessTest extends TestCase
 
         $this->postJson('/api/auth/register', ['name' => 'x', 'email' => 'x@x.test', 'password' => 'password123'])->assertStatus(403);
     }
+
+    public function test_uploads_accept_only_images_and_pdfs(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('public');
+        $user = \App\Models\User::create(['name' => 'x', 'email' => 'x@t.test', 'password' => 'x']);
+        \App\Models\GlobalRole::create(['user_id' => $user->id, 'role' => 'super_admin']);
+        $service = app(\App\Services\Storage\ObjectStorageService::class);
+        foreach (['s/evil.php', 's/evil.php.jpg', 's/.htaccess', 's/a.svg'] as $path) {
+            try {
+                $service->upload($user->id, 'purchase-memos', $path, \Illuminate\Http\UploadedFile::fake()->createWithContent('a.jpg', '<?php echo 1;'));
+                $this->fail($path);
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+                $this->assertSame(422, $e->getStatusCode());
+            }
+        }
+        $service->upload($user->id, 'purchase-memos', 's/memo.png', \Illuminate\Http\UploadedFile::fake()->image('memo.png'));
+        \Illuminate\Support\Facades\Storage::disk('public')->assertExists('purchase-memos/s/memo.png');
+    }
 }

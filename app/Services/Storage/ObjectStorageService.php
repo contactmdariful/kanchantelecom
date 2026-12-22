@@ -130,11 +130,31 @@ class ObjectStorageService
         }
     }
 
+    private const SAFE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'heic', 'heif', 'pdf'];
+
+    /**
+     * Some buckets are served straight from the web root, so anything the
+     * server could execute or the browser could run as a page is refused:
+     * both the stored name and the sniffed content must be an image or PDF.
+     */
+    private function assertSafeFile(string $path, UploadedFile $file): void
+    {
+        $name = strtolower(basename($path));
+        $mime = (string) $file->getMimeType();
+
+        if (! in_array(pathinfo($name, PATHINFO_EXTENSION), self::SAFE_EXTENSIONS, true)
+            || preg_match('/\.(php\d?|phtml|phar)(\.|$)|^\./', $name)
+            || ! (preg_match('#^image/(?!svg)#', $mime) || $mime === 'application/pdf')) {
+            abort(422, 'Only image or PDF files can be uploaded');
+        }
+    }
+
     public function upload(string $uid, string $bucket, string $path, UploadedFile $file): void
     {
         $this->assertKnownBucket($bucket);
         $this->assertValidPath($path);
         $this->authorizeMutate($uid, $bucket, $path, false);
+        $this->assertSafeFile($path, $file);
 
         $key = $this->storageKey($bucket, $path);
         Storage::disk($this->diskFor($bucket))
