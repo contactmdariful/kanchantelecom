@@ -118,10 +118,10 @@ class QueryExecutor
         return $query;
     }
 
-    /** Tables whose model hooks keep account balances correct. */
+    /** Tables whose model hooks must run on updates. */
     protected function needsModelEvents(string $table): bool
     {
-        return in_array($table, ['accounts', 'transactions'], true);
+        return in_array($table, ['accounts', 'transactions', 'categories'], true);
     }
 
     /**
@@ -558,6 +558,10 @@ class QueryExecutor
                     $keys[] = $row->getKey();
                 }
             } else {
+                // Bulk updates fire no model events, so check the shop here.
+                if ($row = (clone $query)->first()) {
+                    \App\Services\Shop\ShopWritableGuard::check($row);
+                }
                 if ($returning) {
                     $keyName = TableModelMap::newInstance($table)->getKeyName();
                     $keys = $keyName ? (clone $query)->pluck($keyName)->all() : [];

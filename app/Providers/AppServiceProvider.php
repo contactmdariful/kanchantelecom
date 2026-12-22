@@ -19,6 +19,11 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        //
+        \Illuminate\Support\Facades\Event::listen('eloquent.creating: *', function (string $event, array $data) {
+            \App\Services\Shop\ShopWritableGuard::check($data[0]);
+        });
+        \Illuminate\Support\Facades\Event::listen('eloquent.updating: *', function (string $event, array $data) {
+            \App\Services\Shop\ShopWritableGuard::check($data[0]);
+        });
     }
 }

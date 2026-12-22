@@ -336,4 +336,21 @@ class BusinessCycleTest extends TestCase
         $r = app(QueryExecutor::class)->run(['table' => 'supplier_purchase_balances', 'action' => 'select', 'select' => '*', 'limit' => 5]);
         $this->assertNull($r['error'], json_encode($r['error']));
     }
+
+    public function test_inactive_shop_and_category_cycles_are_blocked(): void
+    {
+        $a = $this->insert('categories', ['name' => 'A', 'slug' => 'a']);
+        $b = $this->insert('categories', ['name' => 'B', 'slug' => 'b', 'parent_id' => $a['id']]);
+        $run = fn (array $spec) => app(QueryExecutor::class)->run($spec);
+        $loop = $run(['table' => 'categories', 'action' => 'update', 'payload' => ['parent_id' => $b['id']], 'filters' => [['col' => 'id', 'op' => 'eq', 'value' => $a['id']]]]);
+
+        Shop::whereKey($this->shop->id)->update(['status' => 'suspended']);
+        $new = $run(['table' => 'customers', 'action' => 'insert', 'payload' => ['name' => 'X', 'phone' => '01900000000']]);
+        $edit = $run(['table' => 'customers', 'action' => 'update', 'payload' => ['name' => 'Y'], 'filters' => [['col' => 'id', 'op' => 'eq', 'value' => $this->customer->id]]]);
+
+        $this->assertNotNull($new['error']);
+        $this->assertNotNull($edit['error']);
+        $this->assertSame('Rahim', $this->customer->fresh()->name);
+        $this->assertNull(\App\Models\Category::withoutGlobalScopes()->find($a['id'])->parent_id, json_encode($loop));
+    }
 }

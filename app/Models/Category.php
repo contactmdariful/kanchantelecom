@@ -33,6 +33,23 @@ class Category extends Model
         "display_order" => "integer",
     ];
 
+    /** Port of the Postgres trigger prevent_category_cycle. */
+    protected static function booted(): void
+    {
+        static::saving(function (self $category) {
+            $parent = $category->parent_id;
+            if (! $parent) {
+                return;
+            }
+            for ($depth = 0; $parent !== null; $depth++) {
+                if ($parent === $category->id || $depth > 100) {
+                    throw new \RuntimeException('Circular category parent reference detected');
+                }
+                $parent = static::withoutGlobalScopes()->whereKey($parent)->value('parent_id');
+            }
+        });
+    }
+
     public function parent()
     {
         return $this->belongsTo(Category::class, "parent_id");
