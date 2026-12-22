@@ -2,6 +2,7 @@
 
 namespace App\Services\Db;
 
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -343,7 +344,9 @@ class QueryExecutor
         // each page, repeating some rows and dropping others.
         if (!empty($spec['order']) || isset($spec['limit']) || isset($spec['offset']) || isset($spec['range'])) {
             $key = $query->getModel()->getKeyName();
-            if (is_string($key) && $key !== '') {
+            // A few tables are keyed by (shop_id, ...) and have no id column.
+            if (is_string($key) && $key !== ''
+                && ($key !== 'id' || Schema::hasColumn($query->getModel()->getTable(), 'id'))) {
                 $query->orderBy($query->getModel()->qualifyColumn($key));
             }
         }

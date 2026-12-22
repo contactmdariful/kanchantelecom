@@ -330,4 +330,10 @@ class BusinessCycleTest extends TestCase
         $this->rpc('cancel_purchase', ['_purchase_id' => $id]);
         $this->assertSame(2, $rows('manual_correction'));
     }
+
+    public function test_ordered_pages_work_on_tables_without_an_id(): void
+    {
+        $r = app(QueryExecutor::class)->run(['table' => 'supplier_purchase_balances', 'action' => 'select', 'select' => '*', 'limit' => 5]);
+        $this->assertNull($r['error'], json_encode($r['error']));
+    }
 }
