@@ -229,4 +229,59 @@ class BusinessCycleTest extends TestCase
         $this->assertNull($r['error'], json_encode($r['error']));
         $this->assertSame($product['name'], $r['data'][0]['stock_items']['products']['name']);
     }
+
+    private function buy(Product|array $p, float $paid): string
+    {
+        return $this->rpc('create_quick_purchase', ['_payload' => ['shop_id' => $this->shop->id, 'supplier_id' => $this->supplier->id,
+            'payments' => [['account_id' => $this->cash->id, 'amount' => $paid]],
+            'items' => [['product_id' => $p['id'], 'quantity' => 2, 'unit_cost' => 1000, 'selling_price' => 1500, 'entries' => [['imei1' => uniqid()], ['imei1' => uniqid()]]]]]]);
+    }
+
+    public function test_edit_purchase_then_cancel_returns_all_money(): void
+    {
+        [$p] = $this->phoneWithStock(0);
+        $id = $this->buy($p, 500);
+        $this->rpc('edit_purchase', ['_purchase_id' => $id, '_paid_amount' => 800]);
+        $this->assertSame(99200.0, $this->cashBalance());
+        $this->rpc('cancel_purchase', ['_purchase_id' => $id]);
+        $this->assertSame(100000.0, $this->cashBalance());
+    }
+
+    public function test_supplier_return_and_cancel(): void
+    {
+        [$p] = $this->phoneWithStock(0);
+        $this->buy($p, 2000);
+        $ret = $this->rpc('pur_post_product_return', ['_payload' => ['shop_id' => $this->shop->id, 'supplier_id' => $this->supplier->id,
+            'settlement_type' => 'cash_refund', 'refund_account_id' => $this->cash->id,
+            'items' => [['product_id' => $p['id'], 'quantity' => 1, 'unit_cost' => 1000]]]]);
+        $this->assertSame(99000.0, $this->cashBalance());
+        $this->assertSame(1, StockItem::where('status', 'in_stock')->count());
+        $this->rpc('pur_list_returns', ['_shop_id' => $this->shop->id]);
+        $this->rpc('pur_return_detail', ['_id' => $ret, '_return_id' => $ret]);
+        $this->rpc('pur_cancel_return', ['_return_id' => $ret, '_reason' => 'x']);
+        $this->assertSame(98000.0, $this->cashBalance());
+        $this->assertSame(2, StockItem::where('status', 'in_stock')->count());
+        $this->rpc('pur_post_return', ['_shop_id' => $this->shop->id, '_supplier_id' => $this->supplier->id, '_grn_id' => null, '_reason' => 'bad',
+            '_items' => [['product_id' => $p['id'], 'quantity' => 1, 'unit_cost' => 1000]]]);
+    }
+
+    public function test_due_collection_and_reversal(): void
+    {
+        [, $units] = $this->phoneWithStock(1);
+        $unit = StockItem::find($units[0]);
+        $this->rpc('complete_pos_sale', ['_payload' => ['invoice_no' => 'D1', 'customer_id' => $this->customer->id, 'paid_amount' => 500, 'customer_paid' => 500,
+            'payments' => [['account_id' => $this->cash->id, 'amount' => 500]],
+            'items' => [['product_id' => $unit->product_id, 'stock_item_id' => $unit->id, 'quantity' => 1, 'unit_price' => 1500]]]]);
+        $this->rpc('collect_customer_bulk_due', ['_customer_id' => $this->customer->id, '_amount' => 400, '_account_id' => $this->cash->id]);
+        $this->assertSame(100900.0, $this->cashBalance());
+        $this->rpc('reverse_due_collection', ['_collection_id' => DueCollection::first()->id, '_reason' => 'x']);
+        $this->assertSame(100500.0, $this->cashBalance());
+    }
+
+    public function test_stock_adjustment_and_opening_stock(): void
+    {
+        [$p] = $this->phoneWithStock(0);
+        $this->rpc('inv_set_opening_stock', ['_shop_id' => $this->shop->id, '_product_id' => $p['id'], '_quantity' => 3, '_unit_cost' => 1000, '_opening_date' => '2026-12-01', '_notes' => null]);
+        $this->rpc('inv_adjust_stock', ['_shop_id' => $this->shop->id, '_product_id' => $p['id'], '_direction' => 'decrease', '_reason' => 'loss', '_quantity' => 1, '_unit_cost' => 1000, '_notes' => null]);
+    }
 }

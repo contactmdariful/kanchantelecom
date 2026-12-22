@@ -139,7 +139,7 @@ class UpdateQuickPurchaseService
                 // CancelPurchaseService's own payment-reversal does.
                 $step = 'reverse_payments';
                 Transaction::withoutShopScope()
-                    ->where('reference_type', 'purchase')->where('reference_id', $purchaseId)
+                    ->whereIn('reference_type', ['purchase', 'purchase_edit'])->where('reference_id', $purchaseId)
                     ->get()
                     ->each(fn (Transaction $tx) => $tx->delete());
                 SupplierPayment::withoutShopScope()->where('purchase_id', $purchaseId)->delete();
