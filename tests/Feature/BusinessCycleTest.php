@@ -137,6 +137,19 @@ class BusinessCycleTest extends TestCase
         $this->assertNotNull($again['error']);
     }
 
+    public function test_data_version_changes_only_when_data_changes(): void
+    {
+        \App\Services\DataVersion::flush();
+        $before = \App\Services\DataVersion::current();
+        \App\Models\Account::withoutShopScope()->get();
+        \App\Services\DataVersion::flush();
+        $this->assertSame($before, \App\Services\DataVersion::current());
+
+        $this->phoneWithStock(1);
+        \App\Services\DataVersion::flush();
+        $this->assertNotSame($before, \App\Services\DataVersion::current());
+    }
+
     public function test_cancel_sale_restores_stock_money_and_due(): void
     {
         [$p, [$unit]] = $this->phoneWithStock(1);

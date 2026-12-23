@@ -45,6 +45,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/storage/{bucket}/sign-batch', [StorageController::class, 'signBatch']);
 
     Route::post('/auth/logout', [AuthController::class, 'logout']);
+    Route::get('/data-version', fn () => ['version' => \App\Services\DataVersion::current()]);
     Route::get('/auth/me', [AuthController::class, 'me']);
     Route::post('/auth/active-shop', [AuthController::class, 'setActiveShop']);
     Route::post('/auth/change-password', [AuthController::class, 'changePassword']);
