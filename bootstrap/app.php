@@ -12,7 +12,11 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
-        //
+        // The data API must store what the form sent: an empty text box is '',
+        // not NULL (PostgREST behaved this way).
+        $middleware->convertEmptyStringsToNull(except: [
+            fn (\Illuminate\Http\Request $r) => $r->is('api/db/query', 'api/db/rpc/atomic_batch'),
+        ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
         //

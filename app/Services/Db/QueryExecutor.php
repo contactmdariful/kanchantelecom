@@ -51,6 +51,14 @@ class QueryExecutor
             }
             $this->assertIdentifiers($spec);
 
+            if (in_array($action, ['insert', 'update', 'upsert'], true) && !empty($spec['payload'])) {
+                $real = TableModelMap::newInstance($table)->getTable();
+                $payload = (array) $spec['payload'];
+                $spec['payload'] = array_is_list($payload)
+                    ? array_map(fn ($row) => ColumnDefaults::blankToNull($real, (array) $row), $payload)
+                    : ColumnDefaults::blankToNull($real, $payload);
+            }
+
             $handler = fn () => match ($action) {
                 'select' => $this->doSelect($table, $spec),
                 'insert' => $this->doInsert($table, $spec),
@@ -565,6 +573,13 @@ class QueryExecutor
                 if ($returning) {
                     $keyName = TableModelMap::newInstance($table)->getKeyName();
                     $keys = $keyName ? (clone $query)->pluck($keyName)->all() : [];
+                }
+                $columns = ColumnDefaults::columns(TableModelMap::newInstance($table)->getTable());
+                foreach ($payload as $name => $value) {
+                    $col = $columns[$name] ?? null;
+                    if ($value === null && $col && !$col['nullable'] && ColumnDefaults::isText($col)) {
+                        $payload[$name] = '';
+                    }
                 }
                 $query->update($payload);
             }

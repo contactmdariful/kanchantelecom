@@ -21,6 +21,9 @@ class AppServiceProvider extends ServiceProvider
     {
         \App\Services\DataVersion::watch();
 
+        \Illuminate\Support\Facades\Event::listen('eloquent.saving: *', function (string $event, array $data) {
+            \App\Services\Db\ColumnDefaults::apply($data[0]);
+        });
         \Illuminate\Support\Facades\Event::listen('eloquent.creating: *', function (string $event, array $data) {
             \App\Services\Shop\ShopWritableGuard::check($data[0]);
         });
