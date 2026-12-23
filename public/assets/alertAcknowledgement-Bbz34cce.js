@@ -1,0 +1,11 @@
+import{c as r,s as i}from"./index-BJ7irhmD.js";/**
+ * @license lucide-react v0.462.0 - ISC
+ *
+ * This source code is licensed under the ISC license.
+ * See the LICENSE file in the root directory of this source tree.
+ */const k=r("OctagonAlert",[["path",{d:"M12 16h.01",key:"1drbdi"}],["path",{d:"M12 8v4",key:"1got3b"}],["path",{d:"M15.312 2a2 2 0 0 1 1.414.586l4.688 4.688A2 2 0 0 1 22 8.688v6.624a2 2 0 0 1-.586 1.414l-4.688 4.688a2 2 0 0 1-1.414.586H8.688a2 2 0 0 1-1.414-.586l-4.688-4.688A2 2 0 0 1 2 15.312V8.688a2 2 0 0 1 .586-1.414l4.688-4.688A2 2 0 0 1 8.688 2z",key:"1fd625"}]]);/**
+ * @license lucide-react v0.462.0 - ISC
+ *
+ * This source code is licensed under the ISC license.
+ * See the LICENSE file in the root directory of this source tree.
+ */const p=r("PackageMinus",[["path",{d:"M16 16h6",key:"100bgy"}],["path",{d:"M21 10V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l2-1.14",key:"e7tb2h"}],["path",{d:"m7.5 4.27 9 5.15",key:"1c824w"}],["polyline",{points:"3.29 7 12 12 20.71 7",key:"ousv84"}],["line",{x1:"12",x2:"12",y1:"22",y2:"12",key:"a4e8g8"}]]);async function h(e,t={},o={}){try{const{data:n}=await i.auth.getUser(),l=n.user?.id??null,f={event:e,props:{...t,path:typeof window<"u"?window.location.pathname+window.location.search:null,ts:new Date().toISOString()},user_id:l,shop_id:o.shopId??null};await i.from("ui_events").insert(f)}catch{}}const c="ktms.alertAck.v1",w=30*60*1e3;function d(){if(typeof window>"u")return{};try{const e=window.sessionStorage.getItem(c);return e?JSON.parse(e):{}}catch{return{}}}function u(e){if(!(typeof window>"u"))try{window.sessionStorage.setItem(c,JSON.stringify(e))}catch{}}function a(e,t){return`${e??"_"}:${t}`}function g(e,t){const o=d(),n=o[a(e,t)];return n?n.kind==="snoozed"&&n.until<=Date.now()?(delete o[a(e,t)],u(o),null):n:null}function s(e,t,o){const n=d();o===null?delete n[a(e,t)]:n[a(e,t)]=o,u(n),typeof window<"u"&&window.dispatchEvent(new CustomEvent("ktms:alert-ack",{detail:{alert:t,shopId:e}}))}function A(e,t){s(e,t,{kind:"resolved"})}function v(e,t,o=w){s(e,t,{kind:"snoozed",until:Date.now()+o})}function m(e,t){s(e,t,null)}export{k as O,p as P,w as S,m as c,g,A as r,v as s,h as t};
