@@ -119,6 +119,24 @@ class BusinessCycleTest extends TestCase
         $this->assertSame(1, SaleItemStockAllocation::where('sale_id', $sale->id)->count());
     }
 
+    public function test_damaged_return_can_be_put_back_into_stock(): void
+    {
+        [$p, [$unit]] = $this->phoneWithStock(1);
+        $sale = $this->sell($p, $unit, 1000);
+        $item = SaleItem::where('sale_id', $sale->id)->first();
+        $this->rpc('process_return_exchange', ['_payload' => ['sale_id' => $sale->id,
+            'return_items' => [['sale_item_id' => $item->id, 'stock_item_id' => $unit, 'quantity' => 1, 'unit_price' => 1500, 'return_price' => 1500, 'condition' => 'damaged']],
+            'payments' => [['account_id' => $this->cash->id, 'amount' => -1000]]]]);
+
+        $this->rpc('restore_damaged_item', ['_stock_item_id' => $unit]);
+
+        $this->assertSame('in_stock', StockItem::find($unit)->status);
+        $this->assertSame(0, DamagedItem::count());
+        $this->assertSame('good', \App\Models\ReturnItem::first()->condition);
+        $again = app(RpcDispatcher::class)->dispatch('restore_damaged_item', ['_stock_item_id' => $unit], $this->admin->id);
+        $this->assertNotNull($again['error']);
+    }
+
     public function test_cancel_sale_restores_stock_money_and_due(): void
     {
         [$p, [$unit]] = $this->phoneWithStock(1);

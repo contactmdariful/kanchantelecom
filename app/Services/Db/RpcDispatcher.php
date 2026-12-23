@@ -118,6 +118,7 @@ class RpcDispatcher
                 'inv_adjust_stock' => app(InvAdjustStockService::class)->run($uid, $shopId, $this->unprefixedArgs($args, ['product_id', 'direction', 'reason', 'quantity', 'unit_cost', 'notes'])),
                 'inv_set_opening_stock' => app(InvSetOpeningStockService::class)->run($uid, $shopId, $this->unprefixedArgs($args, ['product_id', 'quantity', 'unit_cost', 'opening_date', 'notes'])),
                 'mark_item_damaged' => app(MarkItemDamagedService::class)->run($uid, $shopId, $this->unprefixedArgs($args, ['stock_item_id', 'reason', 'estimated_loss', 'scrap_value', 'notes'])),
+                'restore_damaged_item' => app(\App\Services\Inventory\RestoreDamagedItemService::class)->run($uid, $shopId, (string) ($args['_stock_item_id'] ?? $args['stock_item_id'] ?? '')),
                 // Real Postgres signature is scrap_damaged_item(_id, _stock_item_id,
                 // _scrap_value) -- _id is the damaged_items row id, matching what
                 // the frontend actually sends (src/hooks/useDamagedItems.ts); the
