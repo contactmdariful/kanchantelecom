@@ -63,6 +63,11 @@ class CancelSaleService
                 throw new \RuntimeException('Sale already cancelled');
             }
 
+            if (\Illuminate\Support\Facades\DB::table('warranty_claims')->where('sale_id', $saleId)
+                ->whereIn('status', ['service_pending', 'sent_to_service', 'received_from_service'])->exists()) {
+                throw new \RuntimeException('This invoice has an open warranty claim. Finish or cancel the claim first.');
+            }
+
             if ($sale->customer_id) {
                 Customer::where('id', $sale->customer_id)->lockForUpdate()->first();
             }

@@ -168,7 +168,6 @@ class BusinessCycleTest extends TestCase
         $inst = $this->insert('installments', ['sale_id' => $sale->id, 'customer_id' => $this->customer->id, 'total_amount' => 1000, 'remaining_amount' => 1000]);
         $this->insert('installment_payments', ['installment_id' => $inst['id'], 'amount' => 200, 'account_id' => $this->cash->id]);
         $this->insert('reconciliations', ['account_id' => $this->cash->id, 'system_balance' => 100500, 'actual_balance' => 100500, 'difference' => 0, 'status' => 'matched']);
-        $this->insert('warranty_claims', ['stock_item_id' => $unit, 'issue_description' => 'x', 'status' => 'service_pending']);
     }
 
     public function test_damage_and_scrap(): void

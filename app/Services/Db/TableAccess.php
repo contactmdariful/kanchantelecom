@@ -83,7 +83,7 @@ class TableAccess
         'user_permissions' => [self::A, self::A, self::A],
         'user_shop_roles' => [self::A, self::A, self::A],
         'variant_groups' => [self::M, self::M, self::AM],
-        'warranty_claims' => [self::M, self::M, self::AM],
+        'warranty_claims' => [self::X, self::X, self::AM], // written by WarrantyService
         'global_roles' => [self::S, self::S, self::S],
         'shops' => [self::S, self::A, self::S],
         'welcome_emails' => [self::S, self::S, self::S],

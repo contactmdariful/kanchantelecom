@@ -32,7 +32,11 @@ class WarrantyClaim extends Model
         "received_date",
         "repair_cost",
         "created_by",
-        "created_at"
+        "created_at",
+        "claim_no", "sale_id", "sale_item_id", "product_id", "customer_name", "customer_phone",
+        "condition_note", "accessories", "promised_date", "supplier_id", "sent_date", "company_reference",
+        "expected_date", "outcome", "replacement_note", "replacement_stock_item_id", "company_charge",
+        "customer_charge", "delivered_date", "history"
     ];
 
     protected $casts = [
@@ -40,6 +44,13 @@ class WarrantyClaim extends Model
         "resolved_date" => "date:Y-m-d",
         "received_date" => "date:Y-m-d",
         "repair_cost" => "decimal:2",
+        "company_charge" => "decimal:2",
+        "customer_charge" => "decimal:2",
+        "history" => "array",
+        "promised_date" => "date:Y-m-d",
+        "sent_date" => "date:Y-m-d",
+        "expected_date" => "date:Y-m-d",
+        "delivered_date" => "date:Y-m-d",
         "created_at" => "datetime"
     ];
 

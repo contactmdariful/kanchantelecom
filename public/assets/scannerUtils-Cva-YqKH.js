@@ -1,0 +1,6 @@
+import{c as n}from"./index-D9wTpBWO.js";import{i as r,p as d}from"./imeiValidator-RlEEjVPL.js";/**
+ * @license lucide-react v0.462.0 - ISC
+ *
+ * This source code is licensed under the ISC license.
+ * See the LICENSE file in the root directory of this source tree.
+ */const u=n("ScanLine",[["path",{d:"M3 7V5a2 2 0 0 1 2-2h2",key:"aa7l1z"}],["path",{d:"M17 3h2a2 2 0 0 1 2 2v2",key:"4qcy5o"}],["path",{d:"M21 17v2a2 2 0 0 1-2 2h-2",key:"6vwrx8"}],["path",{d:"M7 21H5a2 2 0 0 1-2-2v-2",key:"ioqczr"}],["path",{d:"M7 12h10",key:"b7w52i"}]]);function l(a){return a?a.replace(/\uFEFF/g,"").replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,"").replace(/[\r\n\t]/g,"").trim():""}function p(a){const e=l(a);if(!e)return{type:"unknown",label:"Empty",valid:!1};if(/^\d{15}$/.test(e)){const i=r(e);return{type:"imei",label:i?"Valid IMEI":"Invalid IMEI (checksum failed)",valid:i}}const t=d(e);return t.length>=2?{type:"imei",label:"Combined IMEI (dual)",valid:!0}:t.length===1?{type:"imei",label:"Valid IMEI",valid:!0}:/^\d{8,13}$/.test(e)?{type:"product_barcode",label:"Product Barcode (EAN/UPC)",valid:!0}:/^[A-Za-z0-9\-_.]{4,50}$/.test(e)?{type:"product_barcode",label:"Product/Unit Barcode",valid:!0}:{type:"unknown",label:"Unknown format",valid:!1}}export{u as S,p as d,l as n};

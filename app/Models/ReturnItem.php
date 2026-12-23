@@ -27,6 +27,10 @@ class ReturnItem extends Model
             if (! $item->stock_item_id) {
                 return;
             }
+            if (\Illuminate\Support\Facades\DB::table('warranty_claims')->where('stock_item_id', $item->stock_item_id)
+                ->whereIn('status', ['service_pending', 'sent_to_service', 'received_from_service'])->exists()) {
+                throw new \RuntimeException('This item has an open warranty claim. Finish or cancel the claim first.');
+            }
             $already = static::where('stock_item_id', $item->stock_item_id)
                 ->where('sale_item_id', $item->sale_item_id)
                 ->where('return_id', '!=', $item->return_id)

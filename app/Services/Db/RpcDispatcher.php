@@ -63,6 +63,10 @@ class RpcDispatcher
 
         try {
             $result = match ($name) {
+                'warranty_search' => app(\App\Services\Warranty\WarrantyService::class)->search($uid, (string) ($args['_query'] ?? '')),
+                'warranty_supplier_for' => app(\App\Services\Warranty\WarrantyService::class)->supplierFor($uid, (string) ($args['_stock_item_id'] ?? '')),
+                'warranty_create_claim' => app(\App\Services\Warranty\WarrantyService::class)->create($uid, (array) ($args['_payload'] ?? [])),
+                'warranty_advance_claim' => app(\App\Services\Warranty\WarrantyService::class)->advance($uid, (array) ($args['_payload'] ?? [])),
                 'atomic_batch' => app(AtomicBatchService::class)->run($uid, $args['_ops'] ?? []),
                 'complete_pos_sale' => app(CompletePosSaleService::class)->run($uid, $args['_payload'] ?? $args['payload'] ?? $args),
                 'cancel_sale' => app(CancelSaleService::class)->run($uid, $args['_sale_id'] ?? $args['sale_id'] ?? $args['p_sale_id'] ?? null),
