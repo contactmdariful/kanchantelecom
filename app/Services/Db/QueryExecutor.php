@@ -71,7 +71,7 @@ class QueryExecutor
             // One request = one atomic statement, as under PostgREST.
             return $action === 'select' ? $handler() : DB::transaction($handler);
         } catch (\Throwable $e) {
-            return ['data' => null, 'error' => ['message' => $e->getMessage()], 'count' => null];
+            return ['data' => null, 'error' => DbError::from($e), 'count' => null];
         }
     }
 
@@ -129,7 +129,7 @@ class QueryExecutor
     /** Tables whose model hooks must run on updates. */
     protected function needsModelEvents(string $table): bool
     {
-        return in_array($table, ['accounts', 'transactions', 'categories'], true);
+        return in_array($table, ['accounts', 'transactions', 'categories', 'products', 'customers', 'suppliers'], true);
     }
 
     /**

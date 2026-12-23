@@ -542,7 +542,7 @@ class RpcDispatcher
         } catch (NotImplementedRpcException $e) {
             return ['data' => null, 'error' => ['message' => $e->getMessage(), 'code' => 'NOT_IMPLEMENTED'], 'status' => 501];
         } catch (\Throwable $e) {
-            return ['data' => null, 'error' => ['message' => $e->getMessage()], 'status' => 422];
+            return ['data' => null, 'error' => DbError::from($e), 'status' => 422];
         }
     }
 

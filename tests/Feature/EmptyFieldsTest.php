@@ -60,4 +60,19 @@ class EmptyFieldsTest extends TestCase
         $e = $this->db(['table' => 'expenses', 'action' => 'insert', 'payload' => ['category' => 'Tea', 'amount' => 20, 'note' => '', 'account_id' => \App\Models\Account::first()->id]]);
         $this->assertNotEmpty($e['date']);
     }
+
+    public function test_duplicates_are_refused_like_before_but_existing_rows_stay_editable(): void
+    {
+        $p = $this->db(['table' => 'products', 'action' => 'insert', 'payload' => ['name' => 'Cable', 'barcode' => 'B1', 'sku' => '']]);
+        foreach ([['name' => ' cable ', 'barcode' => ''], ['name' => 'Other', 'barcode' => 'B1']] as $payload) {
+            $body = $this->postJson('/api/db/query', ['table' => 'products', 'action' => 'insert', 'payload' => $payload])->json();
+            $this->assertSame('23505', $body['error']['code'] ?? null, json_encode($body));
+        }
+        $filters = [['col' => 'id', 'op' => 'eq', 'value' => $p['id']]];
+        $u = $this->db(['table' => 'products', 'action' => 'update', 'payload' => ['name' => 'Cable', 'selling_price' => 5], 'filters' => $filters]);
+        $this->assertEquals(5, $u['selling_price']);
+        foreach (['c1', 'c2'] as $name) {
+            $this->db(['table' => 'customers', 'action' => 'insert', 'payload' => ['name' => $name, 'phone' => '']]);
+        }
+    }
 }

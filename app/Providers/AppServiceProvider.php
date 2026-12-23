@@ -23,6 +23,7 @@ class AppServiceProvider extends ServiceProvider
 
         \Illuminate\Support\Facades\Event::listen('eloquent.saving: *', function (string $event, array $data) {
             \App\Services\Db\ColumnDefaults::apply($data[0]);
+            \App\Services\Db\UniqueRules::check($data[0]);
         });
         \Illuminate\Support\Facades\Event::listen('eloquent.creating: *', function (string $event, array $data) {
             \App\Services\Shop\ShopWritableGuard::check($data[0]);

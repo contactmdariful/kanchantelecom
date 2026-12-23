@@ -74,6 +74,10 @@ class EdgeFunctionController extends Controller
                 (array) ($body['payload'] ?? [])
             ),
             'create-user' => app(CreateUserService::class)->create($callerId, $body),
+            'create-organization-user' => app(OrganizationUserService::class)->create($callerId, (array) ($body['user'] ?? [])),
+            'manage-shop-lifecycle' => app(\App\Services\Shop\ShopLifecycleService::class)->manage($callerId, $body),
+            'send-shop-invitation', 'cancel-shop-invitation', 'reset-shop-admin-password', 'manage-shop-admin-lifecycle'
+                => app(\App\Services\Shop\ShopAdminManagementService::class)->handle($name, $callerId, $body),
             'fresh-stock-reset' => app(FreshStockResetService::class)->run($callerId, $body),
             default => [501, ['error' => ['code' => 'NOT_IMPLEMENTED', 'message' => "Edge function '{$name}' not yet ported"]]],
         };
