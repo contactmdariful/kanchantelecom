@@ -3,19 +3,15 @@
 namespace App\Services\Sales;
 
 use App\Models\Product;
+use App\Models\ReturnItem;
 use App\Models\Sale;
 use App\Models\SaleItem;
+use App\Models\SalesReturn;
+use App\Models\StockItem;
 
 /**
- * Faithful port of the Postgres `get_sale_items_for_return(_sale_id)`
- * RPC. Allocates the invoice's total discount across its line items
- * proportionally by line total, then plugs the last item (by
- * `total DESC, id ASC` order) with whatever remainder makes the sum of
- * every item's `calc_total` equal the invoice's net total exactly -
- * avoiding the rounding drift that naive per-line proportional
- * rounding would otherwise leave on the table. This PHP port
- * reproduces that exact ROW_NUMBER/last-item-absorbs-remainder
- * arithmetic rather than recomputing each line independently.
+ * Lines of an invoice with the amount actually paid for each (discount shared
+ * proportionally) and how much of it is still returnable.
  */
 class SaleItemsForReturnService
 {
@@ -26,54 +22,59 @@ class SaleItemsForReturnService
             return [];
         }
 
-        $invoiceSubtotal = (float) $sale->subtotal;
-        $invoiceDiscount = (float) $sale->discount_amount;
-        $invoiceNet = (float) $sale->total_amount;
-
-        // Same ORDER BY as item_ranks: total DESC, id ASC.
         $items = SaleItem::where('sale_id', $saleId)
             ->orderByDesc('total')
             ->orderBy('id')
             ->get();
 
-        $totalItems = $items->count();
-        $sumAllocatedOthers = 0.0;
-        $propDiscounts = [];
+        // Every return lowers the invoice total, so rebuild the amount the
+        // customer originally agreed to pay before sharing it between lines.
+        $liveReturns = SalesReturn::where('sale_id', $saleId)
+            ->where(fn ($q) => $q->whereNull('is_deleted')->orWhere('is_deleted', false));
+        $originalNet = (float) $sale->total_amount + (float) (clone $liveReturns)->sum('total_return_value');
+        $lineSum = (float) $items->sum('total');
 
-        // First pass: every item except the last gets a proportional
-        // discount, rounded to 2dp exactly like ROUND(...::numeric, 2).
-        foreach ($items as $rn => $item) {
-            $isLast = ($rn === $totalItems - 1);
-            if (! $isLast && $invoiceSubtotal > 0) {
-                $propDiscounts[$item->id] = round(((float) $item->total / $invoiceSubtotal) * $invoiceDiscount, 2);
-            } else {
-                $propDiscounts[$item->id] = 0.0;
-            }
-            if (! $isLast) {
-                $sumAllocatedOthers += (float) $item->total - $propDiscounts[$item->id];
-            }
-        }
+        $returned = ReturnItem::whereIn('return_id', (clone $liveReturns)->pluck('id'))
+            ->get()->groupBy('sale_item_id');
 
         $rows = [];
+        $allocated = 0.0;
         foreach ($items as $rn => $item) {
-            $isLast = ($rn === $totalItems - 1);
-            $calcTotal = $isLast
-                ? $invoiceNet - $sumAllocatedOthers
-                : (float) $item->total - $propDiscounts[$item->id];
+            // Each line carries its share of the net invoice; the last one
+            // absorbs the rounding so the lines add up exactly.
+            $calcTotal = $rn === $items->count() - 1
+                ? round($originalNet - $allocated, 2)
+                : round($lineSum > 0 ? $originalNet * (float) $item->total / $lineSum : 0, 2);
+            $allocated += $calcTotal;
+
+            $mine = $returned->get($item->id);
+            $returnedQty = (float) ($mine?->sum('quantity') ?? 0);
+            $remainingQty = max((float) $item->quantity - $returnedQty, 0);
+            $remainingValue = $remainingQty > 0
+                ? round(max($calcTotal - (float) ($mine?->sum('return_price') ?? 0), 0), 2)
+                : 0.0;
 
             $product = $item->product_id ? Product::find($item->product_id) : null;
-            $productName = $product?->name ?? $item->extra_line_label;
+            $unit = $item->stock_item_id ? StockItem::find($item->stock_item_id) : null;
 
             $rows[] = [
                 'id' => $item->id,
                 'sale_id' => $item->sale_id,
                 'product_id' => $item->product_id,
+                'variant_id' => $item->variant_id,
                 'quantity' => $item->quantity,
                 'unit_price' => $item->unit_price,
                 'discount' => $item->discount,
                 'total' => $item->total,
-                'calc_total' => round($calcTotal, 2),
-                'product_name' => $productName,
+                'calc_total' => $calcTotal,
+                'product_name' => $product?->name ?? $item->extra_line_label,
+                'stock_item_id' => $item->stock_item_id,
+                'imei1' => $unit?->imei1,
+                'serial_number' => $unit?->serial_number,
+                'barcode' => $unit?->barcode,
+                'returned_qty' => $returnedQty,
+                'remaining_qty' => $remainingQty,
+                'remaining_value' => $remainingValue,
             ];
         }
 

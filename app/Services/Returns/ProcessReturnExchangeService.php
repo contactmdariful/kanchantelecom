@@ -15,6 +15,7 @@ use App\Models\Transaction;
 use App\Services\Authz;
 use App\Services\BdDate;
 use App\Services\Inventory\InventoryService;
+use App\Services\Sales\SaleItemsForReturnService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -115,6 +116,10 @@ class ProcessReturnExchangeService
             $totalReturn = 0.0;
             $firstStockId = null;
 
+            // What is left to credit on each line, taken before anything moves.
+            $valueLeft = collect(app(SaleItemsForReturnService::class)->run($saleId))
+                ->pluck('remaining_value', 'id')->all();
+
             foreach ($returnItems as $item) {
                 $stockId = $item['stock_item_id'] ?? null;
                 $saleItemId = $item['sale_item_id'] ?? null;
@@ -144,6 +149,11 @@ class ProcessReturnExchangeService
                 if (! $si) {
                     throw new \RuntimeException('Original sale line not found on this invoice');
                 }
+
+                if ($retPrice < 0 || $retPrice > ($valueLeft[$si->id] ?? 0) + 0.02) {
+                    throw new \RuntimeException('Return value is more than the customer paid for this item');
+                }
+                $valueLeft[$si->id] -= $retPrice;
 
                 $prodId = $si->product_id ?? ($item['product_id'] ?? null);
                 $variantId = $variantId ?? $si->variant_id;
@@ -251,9 +261,11 @@ class ProcessReturnExchangeService
                 $totalReturn += $retPrice;
             }
 
-            $totalReturn = min($totalReturn, (float) $sale->total_amount);
-            $applied = min($totalReturn, (float) $sale->paid_amount);
-            $dueResolved = $totalReturn - $applied;
+            // The returned value first clears what is still owed on this
+            // invoice; only the rest is money the customer can use.
+            $totalReturn = round(min($totalReturn, (float) $sale->total_amount), 2);
+            $dueResolved = round(min($totalReturn, max((float) $sale->due_amount, 0)), 2);
+            $applied = round(min($totalReturn - $dueResolved, (float) $sale->paid_amount), 2);
 
             $oldTotalAmount = (float) $sale->total_amount;
 
@@ -310,11 +322,27 @@ class ProcessReturnExchangeService
             $exchangeTotal = 0.0;
             $exchangeSaleId = null;
 
-            if (count($exchangeItems) > 0) {
-                foreach ($exchangeItems as $e) {
-                    $exchangeTotal += (float) ($e['unit_price'] ?? 0) * max((float) ($e['quantity'] ?? 1), 1);
-                }
+            foreach ($exchangeItems as $e) {
+                $exchangeTotal += (float) ($e['unit_price'] ?? 0) * max((float) ($e['quantity'] ?? 1), 1);
+            }
+            $exchangeTotal = round($exchangeTotal, 2);
 
+            // Money in and out must match the two sides of the exchange: any
+            // credit not spent on new items goes back to the customer, and
+            // nobody is charged more than the difference.
+            $mustRefund = round(max($credit - $exchangeTotal, 0), 2);
+            $mayCollect = round(max($exchangeTotal - $credit, 0), 2);
+            if (abs($refunds - $mustRefund) > 0.02) {
+                throw new \RuntimeException('Refund must be exactly '.number_format($mustRefund, 2).' for this return');
+            }
+            if ($newPayments > $mayCollect + 0.02) {
+                throw new \RuntimeException('Payment cannot be more than '.number_format($mayCollect, 2));
+            }
+            if (! $customerId && $mayCollect - $newPayments > 0.02) {
+                throw new \RuntimeException('Select a customer to keep a due on this exchange');
+            }
+
+            if (count($exchangeItems) > 0) {
                 $exchangePaid = min($credit + $newPayments, $exchangeTotal);
                 $exchangeDue = max($exchangeTotal - $exchangePaid, 0);
 
