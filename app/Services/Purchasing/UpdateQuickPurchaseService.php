@@ -157,13 +157,12 @@ class UpdateQuickPurchaseService
                 // See class docblock: no MySQL triggers exist on inventory_ledger
                 // to disable here (the original's trigger-disable step has
                 // nothing to do on this schema).
+                // Only this purchase's own lots are candidates for removal; the
+                // original deleted every unreferenced lot of the whole shop.
+                $oldBatchIds = InventoryLedger::withoutShopScope()->where('reference_type', 'purchase')->where('reference_id', $purchaseId)->whereNotNull('batch_id')->pluck('batch_id')
+                    ->merge(StockItem::withoutShopScope()->where('purchase_id', $purchaseId)->whereNotNull('batch_id')->pluck('batch_id'))
+                    ->unique()->values()->all();
                 InventoryLedger::withoutShopScope()->where('reference_type', 'purchase')->where('reference_id', $purchaseId)->delete();
-
-                $keptBatchIds = InventoryLedger::withoutShopScope()->whereNotNull('batch_id')->pluck('batch_id')->all();
-                InventoryBatch::withoutShopScope()
-                    ->where('shop_id', $shopId)
-                    ->when(count($keptBatchIds) > 0, fn ($q) => $q->whereNotIn('id', $keptBatchIds), fn ($q) => $q)
-                    ->delete();
 
                 StockMovement::withoutShopScope()->where('reference_type', 'purchase')->where('reference_id', $purchaseId)->delete();
                 // The purchase's ledger rows were just removed and the units are
@@ -172,6 +171,14 @@ class UpdateQuickPurchaseService
                     fn () => StockItem::withoutShopScope()->where('purchase_id', $purchaseId)->delete()
                 );
                 PurchaseItem::withoutShopScope()->where('purchase_id', $purchaseId)->delete();
+
+                InventoryBatch::withoutShopScope()->where('shop_id', $shopId)->whereIn('id', $oldBatchIds)->get()
+                    ->each(function (InventoryBatch $batch) {
+                        if (! StockItem::withoutShopScope()->where('batch_id', $batch->id)->exists()
+                            && ! InventoryLedger::withoutShopScope()->where('batch_id', $batch->id)->exists()) {
+                            $batch->delete();
+                        }
+                    });
 
                 $step = 'totals_calc';
                 $linesTotal = 0.0;
@@ -229,11 +236,17 @@ class UpdateQuickPurchaseService
                     $unitCost = (float) ($item['unit_cost'] ?? 0);
                     $lineNo++;
 
+                    $batchId = null;
+                    if ($product->has_expiry) {
+                        $batchId = $this->createBatchAndLedger($uid, $shopId, $product, $item, $qty, $unitCost, $ref, $lineNo, $purchaseId, 'Purchase edit', $date);
+                    }
+
                     $step = 'purchase_item_insert';
                     PurchaseItem::create([
                         'shop_id' => $shopId,
                         'purchase_id' => $purchaseId,
                         'product_id' => $product->id,
+                        'batch_id' => $batchId,
                         'variant_id' => $item['variant_id'] ?? null,
                         'quantity' => $qty,
                         'unit_cost' => $unitCost,
@@ -241,10 +254,6 @@ class UpdateQuickPurchaseService
                         'tax' => (float) ($item['tax'] ?? 0),
                         'total_cost' => $qty * $unitCost - (float) ($item['discount'] ?? 0) + (float) ($item['tax'] ?? 0),
                     ]);
-
-                    if ($product->has_expiry) {
-                        $this->createBatchAndLedger($uid, $shopId, $product, $item, $qty, $unitCost, $ref, $lineNo, $purchaseId, 'Purchase edit');
-                    }
 
                     $entries = $item['entries'] ?? [];
                     if (! is_array($entries)) {
@@ -254,12 +263,12 @@ class UpdateQuickPurchaseService
                     if (in_array($product->track_type, ['imei', 'serial'], true) && count($entries) > 0) {
                         $step = 'stock_items_tracked_insert';
                         foreach ($entries as $entry) {
-                            $this->createTrackedStockItem($shopId, $product, $item, $entry, $unitCost, $prodBarcode, $date, $purchaseId, $uid, 'Purchase edit');
+                            $this->createTrackedStockItem($shopId, $product, $item, $entry, $unitCost, $prodBarcode, $date, $purchaseId, $uid, 'Purchase edit', $batchId);
                         }
                     } else {
                         $step = 'stock_items_bulk_insert';
                         for ($i = 0; $i < $qty; $i++) {
-                            $this->createBulkStockItem($shopId, $product, $item, $unitCost, $prodBarcode, $purchaseId, $uid, 'Purchase edit');
+                            $this->createBulkStockItem($shopId, $product, $item, $unitCost, $prodBarcode, $purchaseId, $uid, 'Purchase edit', $batchId);
                         }
                     }
                 }
@@ -358,15 +367,12 @@ class UpdateQuickPurchaseService
 
     private function createBatchAndLedger(
         ?string $uid, string $shopId, Product $product, array $item,
-        int $qty, float $unitCost, string $ref, int $lineNo, string $purchaseId, string $noteLabel
+        int $qty, float $unitCost, string $ref, int $lineNo, string $purchaseId, string $noteLabel, string $date
     ): string {
-        $expiryDate = ! empty($item['expiry_date']) ? $item['expiry_date'] : null;
-        $mfgDate = ! empty($item['manufacturing_date']) ? $item['manufacturing_date'] : null;
+        [$mfgDate, $expiryDate] = \App\Services\Inventory\ExpiryDates::resolve(
+            $product, $item['manufacturing_date'] ?? null, $item['expiry_date'] ?? null, $date
+        );
         $batchNumber = ! empty($item['batch_number']) ? trim($item['batch_number']) : null;
-
-        if ($expiryDate === null) {
-            abort(422, "Expiry date is required for \"{$product->name}\": expiry tracking is enabled on this product.");
-        }
         if ($batchNumber === null || $batchNumber === '') {
             $batchNumber = "{$ref}-L{$lineNo}";
         }
@@ -411,7 +417,7 @@ class UpdateQuickPurchaseService
      */
     private function createTrackedStockItem(
         string $shopId, Product $product, array $item, array $entry,
-        float $unitCost, string $prodBarcode, string $date, string $purchaseId, ?string $uid, string $noteLabel
+        float $unitCost, string $prodBarcode, string $date, string $purchaseId, ?string $uid, string $noteLabel, ?string $batchId = null
     ): void {
         $code = $entry['imei1'] ?? $entry['imei'] ?? $entry['serial_number'] ?? $entry['serial'] ?? $entry['code'] ?? null;
         $code = ($code !== null && trim((string) $code) !== '') ? $code : null;
@@ -428,6 +434,7 @@ class UpdateQuickPurchaseService
             'product_id' => $product->id,
             'variant_id' => $item['variant_id'] ?? null,
             'purchase_id' => $purchaseId,
+            'batch_id' => $batchId,
             'cost_price' => $unitCost,
             'barcode' => $code ?? $prodBarcode,
             'imei1' => $product->track_type === 'imei' ? $code : null,
@@ -452,13 +459,14 @@ class UpdateQuickPurchaseService
 
     private function createBulkStockItem(
         string $shopId, Product $product, array $item, float $unitCost,
-        string $prodBarcode, string $purchaseId, ?string $uid, string $noteLabel
+        string $prodBarcode, string $purchaseId, ?string $uid, string $noteLabel, ?string $batchId = null
     ): void {
         $stockItem = StockItem::create([
             'shop_id' => $shopId,
             'product_id' => $product->id,
             'variant_id' => $item['variant_id'] ?? null,
             'purchase_id' => $purchaseId,
+            'batch_id' => $batchId,
             'cost_price' => $unitCost,
             'barcode' => $prodBarcode,
             'status' => 'in_stock',

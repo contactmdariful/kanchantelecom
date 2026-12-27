@@ -25,6 +25,7 @@ class StockItem extends Model
         "barcode",
         "status",
         "purchase_id",
+        "batch_id",
         "sale_id",
         "cost_price",
         "warranty_start_date",

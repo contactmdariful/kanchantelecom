@@ -232,12 +232,12 @@ class RpcDispatcher
                     $args['_supplier_id'] ?? $args['supplier_id'],
                     $args['_search'] ?? $args['search'] ?? null,
                 ),
-                'pur_purchase_summary' => app(\App\Services\Purchasing\PurchaseReturnQueryService::class)->purchaseSummary(
+                'pur_purchase_summary' => [app(\App\Services\Purchasing\PurchaseReturnQueryService::class)->purchaseSummary(
                     $uid,
                     $args['_shop_id'] ?? $args['shop_id'],
                     $args['_from'] ?? $args['from'] ?? null,
                     $args['_to'] ?? $args['to'] ?? null,
-                ),
+                )],
                 'pur_supplier_purchases' => app(\App\Services\Purchasing\PurchaseReturnQueryService::class)->supplierPurchases($uid, $args['_shop_id'] ?? $args['shop_id']),
 
                 'inv_list_current_stock' => app(\App\Services\Inventory\InventoryStockQueryService::class)->listCurrentStock(
@@ -262,7 +262,7 @@ class RpcDispatcher
                     (int) ($args['_limit'] ?? $args['limit'] ?? 50),
                     (int) ($args['_offset'] ?? $args['offset'] ?? 0),
                 ),
-                'inv_stock_valuation' => app(\App\Services\Inventory\InventoryStockQueryService::class)->stockValuation($uid, $args['_shop_id'] ?? $args['shop_id']),
+                'inv_stock_valuation' => [app(\App\Services\Inventory\InventoryStockQueryService::class)->stockValuation($uid, $args['_shop_id'] ?? $args['shop_id'])],
 
                 'get_organization_overview' => app(\App\Services\Admin\OrganizationOverviewService::class)->overview($uid),
                 'get_organization_shop_summary' => app(\App\Services\Admin\OrganizationOverviewService::class)->shopSummary(
@@ -301,7 +301,15 @@ class RpcDispatcher
                     (int) ($args['_limit'] ?? $args['limit'] ?? 50),
                     (int) ($args['_offset'] ?? $args['offset'] ?? 0),
                 ),
-                'get_expiry_monitor_summary' => app(\App\Services\Inventory\ExpiryMonitorService::class)->summary($uid, $args['_shop_id'] ?? $args['shop_id']),
+                'list_undated_expiry_stock' => app(\App\Services\Inventory\ExpiryMonitorService::class)->undated($uid, $args['_shop_id']),
+                'set_stock_expiry' => app(\App\Services\Inventory\ExpiryMonitorService::class)->setStockExpiry(
+                    $uid, $args['_shop_id'], $args['_product_id'], (int) ($args['_quantity'] ?? 0),
+                    $args['_start_date'] ?? null, $args['_expiry_date'] ?? null,
+                ),
+                'update_batch_expiry' => app(\App\Services\Inventory\ExpiryMonitorService::class)->updateBatchExpiry(
+                    $uid, $args['_batch_id'], $args['_start_date'] ?? null, $args['_expiry_date'] ?? null,
+                ),
+                'get_expiry_monitor_summary' => [app(\App\Services\Inventory\ExpiryMonitorService::class)->summary($uid, $args['_shop_id'] ?? $args['shop_id'])],
 
                 'audit_imei_integrity' => app(\App\Services\Audit\ImeiIntegrityAuditService::class)->audit($uid),
                 'get_erp_cash_overview' => app(\App\Services\Reports\DashboardOverviewService::class)->erpCashOverview($uid),
@@ -323,11 +331,11 @@ class RpcDispatcher
                 // itself re-read personal_ledger_people a second time) into one
                 // request.
                 'get_personal_ledger_bundle' => app(\App\Services\PersonalLedger\PersonalLedgerBundleService::class)->bundle(),
-                'get_erp_financial_summary' => app(\App\Services\Reports\ErpFinancialSummaryService::class)->summary(
+                'get_erp_financial_summary' => [app(\App\Services\Reports\ErpFinancialSummaryService::class)->summary(
                     $args['_from_date'] ?? $args['from_date'] ?? null,
                     $args['_to_date'] ?? $args['to_date'] ?? null,
                     $args['_account_id'] ?? $args['account_id'] ?? null,
-                ),
+                )],
                 'get_executive_dashboard' => app(\App\Services\Admin\ExecutiveDashboardService::class)->run(
                     $uid,
                     $args['p_range'] ?? $args['_range'] ?? $args['range'] ?? null,

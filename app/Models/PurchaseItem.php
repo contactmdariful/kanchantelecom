@@ -27,6 +27,7 @@ class PurchaseItem extends Model
         "shop_id",
         "purchase_id",
         "product_id",
+        "batch_id",
         "variant_id",
         "quantity",
         "unit_cost",

@@ -3,7 +3,6 @@
 namespace App\Services\Inventory;
 
 use App\Models\InventoryLedger;
-use App\Models\Product;
 use App\Models\StockItem;
 use Illuminate\Support\Facades\Auth;
 
@@ -33,8 +32,8 @@ class StockUnitLedger
         if (self::$muted || ($unit->status ?? 'in_stock') !== 'in_stock') {
             return;
         }
-        // Expiry-tracked purchases are recorded per batch, not per unit.
-        if ($unit->purchase_id && Product::withoutShopScope()->whereKey($unit->product_id)->value('has_expiry')) {
+        // Units bought with an expiry date are recorded once per lot by the purchase.
+        if ($unit->purchase_id && $unit->batch_id) {
             return;
         }
         $unit->purchase_id

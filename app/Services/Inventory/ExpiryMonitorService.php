@@ -2,109 +2,129 @@
 
 namespace App\Services\Inventory;
 
-use App\Models\GoodsReceipt;
-use App\Models\GoodsReceiptItem;
+use App\Models\BatchExpiryStatusView;
 use App\Models\InventoryBatch;
+use App\Models\StockItem;
 use App\Models\Product;
-use App\Models\ShopSetting;
 use App\Models\Supplier;
 use App\Services\Authz;
-use Carbon\Carbon;
+use App\Services\BdDate;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Faithful port of get_expiry_monitor and get_expiry_monitor_summary,
- * both built on the Postgres view v_batch_expiry_status: active
- * inventory_batches with an expiry_date, for has_expiry products
- * only, with a computed fresh/nearing_expiry/return_now/expired
- * status based on days remaining vs. per-product (falling back to
- * per-shop-settings, falling back to a hardcoded default) alert/
- * return-window day counts.
+ * Lots of expiry-tracked products. The expiry date is also the last day the
+ * supplier takes the goods back. Quantity is the number of units of the lot
+ * still in stock, so sold, returned and damaged units drop out.
  */
 class ExpiryMonitorService
 {
-    private function authorize(?string $callerId, string $shopId): void
+    private function authorize(?string $callerId, string $shopId, bool $manage = false): void
     {
         if (! $callerId) {
             abort(403, 'not authenticated');
         }
-        if (! (Authz::isSuperAdmin($callerId) || Authz::isShopMember($callerId, $shopId))) {
+        $ok = Authz::isSuperAdmin($callerId) || ($manage
+            ? Authz::hasShopRole($callerId, $shopId, ['shop_admin', 'manager'])
+            : Authz::isShopMember($callerId, $shopId));
+        if (! $ok) {
             abort(403, 'permission denied');
         }
     }
 
-    /**
-     * Mirrors v_batch_expiry_status for one shop: every active batch
-     * with an expiry_date on a has_expiry product, with quantity_on_hand
-     * from the inventory ledger, stock_value, days_remaining, and the
-     * computed status.
-     */
     private function batchStatusRows(string $shopId): array
     {
-        $shopSettings = ShopSetting::where('shop_id', $shopId)->first();
-        // Pure calendar-date "today" in Asia/Dhaka, re-parsed with no
-        // timezone attached so it diffs cleanly against expiry_date
-        // (a DATE column, likewise parsed with no timezone) - avoids a
-        // fractional-day offset from comparing two different timezones'
-        // midnights.
-        $today = Carbon::parse(Carbon::now('Asia/Dhaka')->toDateString())->startOfDay();
+        $rows = BatchExpiryStatusView::query()->where('shop_id', $shopId)->get();
+        $products = Product::withoutShopScope()->whereIn('id', $rows->pluck('product_id')->unique())
+            ->get(['id', 'name', 'product_code'])->keyBy('id');
 
-        $batches = InventoryBatch::where('shop_id', $shopId)
-            ->whereNotNull('expiry_date')
-            ->where('status', 'active')
-            ->get();
+        return $rows->map(fn ($r) => [
+            'batch_id' => $r->batch_id,
+            'product_id' => $r->product_id,
+            'product_name' => $products[$r->product_id]->name ?? '',
+            'product_code' => $products[$r->product_id]->product_code ?? null,
+            'batch_number' => $r->batch_number,
+            'manufacturing_date' => $r->manufacturing_date ? substr((string) $r->manufacturing_date, 0, 10) : null,
+            'expiry_date' => substr((string) $r->expiry_date, 0, 10),
+            'unit_cost' => (float) $r->unit_cost,
+            'quantity_on_hand' => (float) $r->quantity_on_hand,
+            'stock_value' => round((float) $r->stock_value, 2),
+            'days_remaining' => (int) $r->days_remaining,
+            'status' => $r->status,
+        ])->all();
+    }
 
-        $rows = [];
-        foreach ($batches as $b) {
-            $product = Product::find($b->product_id);
-            if (! $product || ! $product->has_expiry) {
-                continue;
-            }
+    /** In-stock units of expiry products that have no date yet, per product. */
+    public function undated(?string $callerId, string $shopId): array
+    {
+        $this->authorize($callerId, $shopId);
 
-            $qtyOnHand = (float) (DB::table('inventory_ledger')
-                ->where('batch_id', $b->id)
-                ->selectRaw('COALESCE(SUM(quantity_in - quantity_out), 0) as net')
-                ->value('net') ?? 0);
+        return StockItem::withoutShopScope()
+            ->join('products', 'products.id', '=', 'stock_items.product_id')
+            ->where('stock_items.shop_id', $shopId)->where('stock_items.status', 'in_stock')
+            ->whereNull('stock_items.batch_id')->where('products.has_expiry', 1)
+            ->groupBy('products.id', 'products.name', 'products.product_code', 'products.shelf_life_value', 'products.shelf_life_unit')
+            ->orderBy('products.name')
+            ->selectRaw('products.id as product_id, products.name as product_name, products.product_code, products.shelf_life_value, products.shelf_life_unit, COUNT(*) as quantity')
+            ->toBase()->get()
+            ->map(fn ($r) => (array) $r)->all();
+    }
 
-            $expiryDate = Carbon::parse($b->expiry_date)->startOfDay();
-            $daysRemaining = $today->diffInDays($expiryDate, false);
+    /** Gives a date to stock that was on the shelf without one. Returns the lot id. */
+    public function setStockExpiry(?string $callerId, string $shopId, string $productId, int $quantity, ?string $start, ?string $expiry): string
+    {
+        $this->authorize($callerId, $shopId, true);
 
-            $alertDays = max(
-                (int) ($product->expiry_alert_days ?? 30),
-                (int) ($shopSettings->default_expiry_alert_days ?? 30)
-            );
-            $returnWindowDays = (int) ($product->supplier_return_window_days
-                ?? $shopSettings->default_supplier_return_window_days
-                ?? 7);
-
-            if ($daysRemaining < 0) {
-                $status = 'expired';
-            } elseif ($daysRemaining <= $returnWindowDays) {
-                $status = 'return_now';
-            } elseif ($daysRemaining <= $alertDays) {
-                $status = 'nearing_expiry';
-            } else {
-                $status = 'fresh';
-            }
-
-            $rows[] = [
-                'batch_id' => $b->id,
-                'shop_id' => $b->shop_id,
-                'product_id' => $b->product_id,
-                'product' => $product,
-                'batch_number' => $b->batch_number,
-                'manufacturing_date' => $b->manufacturing_date,
-                'expiry_date' => $b->expiry_date,
-                'unit_cost' => (float) $b->unit_cost,
-                'quantity_received' => $b->quantity_received,
-                'quantity_on_hand' => $qtyOnHand,
-                'stock_value' => round($qtyOnHand * (float) $b->unit_cost, 2),
-                'days_remaining' => (int) $daysRemaining,
-                'status' => $status,
-            ];
+        $product = Product::withoutShopScope()->where('id', $productId)->where('shop_id', $shopId)->first();
+        if (! $product || ! $product->has_expiry) {
+            abort(422, 'This product does not have expiry tracking enabled.');
         }
+        [$start, $expiry] = ExpiryDates::resolve($product, $start, $expiry, BdDate::today());
 
-        return $rows;
+        return DB::transaction(function () use ($callerId, $shopId, $product, $quantity, $start, $expiry) {
+            $units = StockItem::withoutShopScope()
+                ->where('shop_id', $shopId)->where('product_id', $product->id)
+                ->where('status', 'in_stock')->whereNull('batch_id')
+                ->orderBy('created_at')->orderBy('id')
+                ->lockForUpdate()->get(['id', 'cost_price']);
+            if ($quantity < 1 || $quantity > $units->count()) {
+                abort(422, "Quantity must be between 1 and {$units->count()}.");
+            }
+            $units = $units->take($quantity);
+
+            $batch = InventoryBatch::create([
+                'shop_id' => $shopId,
+                'product_id' => $product->id,
+                'batch_number' => 'SET-'.now('Asia/Dhaka')->format('ymd-His'),
+                'manufacturing_date' => $start,
+                'expiry_date' => $expiry,
+                'unit_cost' => round((float) $units->avg('cost_price'), 2),
+                'quantity_received' => $quantity,
+                'status' => 'active',
+                'notes' => 'Date set for existing stock',
+                'created_by' => $callerId,
+            ]);
+            StockItem::withoutShopScope()->whereIn('id', $units->pluck('id'))->update(['batch_id' => $batch->id]);
+
+            return $batch->id;
+        });
+    }
+
+    /** Corrects a mistyped date on a lot. */
+    public function updateBatchExpiry(?string $callerId, string $batchId, ?string $start, ?string $expiry): bool
+    {
+        $batch = InventoryBatch::withoutShopScope()->findOrFail($batchId);
+        $this->authorize($callerId, $batch->shop_id, true);
+        $product = Product::withoutShopScope()->findOrFail($batch->product_id);
+        if (! $expiry) {
+            abort(422, 'Expiry date is required.');
+        }
+        $start = $start ?: $batch->manufacturing_date?->toDateString();
+        if ($start && $expiry < $start) {
+            abort(422, "Expiry date of \"{$product->name}\" cannot be before its start date ({$start}).");
+        }
+        $batch->update(['manufacturing_date' => $start, 'expiry_date' => $expiry, 'updated_at' => now()]);
+
+        return true;
     }
 
     /** get_expiry_monitor */
@@ -123,21 +143,11 @@ class ExpiryMonitorService
 
         $rows = array_filter($this->batchStatusRows($shopId), fn ($r) => $r['quantity_on_hand'] > 0);
 
-        // Resolve each batch's most recent supplier via goods_receipt_items/goods_receipts.
-        $supplierByBatch = [];
-        foreach ($rows as $r) {
-            $batchId = $r['batch_id'];
-            if (isset($supplierByBatch[$batchId])) {
-                continue;
-            }
-            $gri = GoodsReceiptItem::where('batch_id', $batchId)
-                ->join('goods_receipts', 'goods_receipts.id', '=', 'goods_receipt_items.grn_id')
-                ->where('goods_receipts.shop_id', $shopId)
-                ->orderByDesc('goods_receipts.receive_date')
-                ->orderByDesc('goods_receipts.created_at')
-                ->first(['goods_receipts.supplier_id']);
-            $supplierByBatch[$batchId] = $gri?->supplier_id;
-        }
+        // A lot's supplier is the one on the purchase its units came from.
+        $supplierByBatch = StockItem::withoutShopScope()
+            ->join('purchases', 'purchases.id', '=', 'stock_items.purchase_id')
+            ->where('stock_items.shop_id', $shopId)->whereNotNull('stock_items.batch_id')
+            ->pluck('purchases.supplier_id', 'stock_items.batch_id')->all();
 
         $out = [];
         foreach ($rows as $r) {
@@ -145,7 +155,7 @@ class ExpiryMonitorService
 
             if ($status) {
                 if ($status === 'at_risk') {
-                    if (! in_array($r['status'], ['nearing_expiry', 'return_now', 'expired'], true)) {
+                    if (! in_array($r['status'], ['nearing_expiry', 'expired'], true)) {
                         continue;
                     }
                 } elseif ($r['status'] !== $status) {
@@ -170,8 +180,8 @@ class ExpiryMonitorService
             $out[] = [
                 'batch_id' => $r['batch_id'],
                 'product_id' => $r['product_id'],
-                'product_name' => $r['product']->name,
-                'product_code' => $r['product']->product_code,
+                'product_name' => $r['product_name'],
+                'product_code' => $r['product_code'],
                 'batch_number' => $r['batch_number'],
                 'manufacturing_date' => $r['manufacturing_date'],
                 'expiry_date' => $r['expiry_date'],
@@ -182,6 +192,7 @@ class ExpiryMonitorService
                 'status' => $r['status'],
                 'supplier_id' => $batchSupplierId,
                 'supplier_name' => $supplier?->name,
+                'supplier_is_opening' => $supplier !== null && mb_strtolower(trim($supplier->name)) === 'opening stock',
             ];
         }
 
@@ -218,6 +229,8 @@ class ExpiryMonitorService
 
         $rows = array_filter($this->batchStatusRows($shopId), fn ($r) => $r['quantity_on_hand'] > 0);
 
+        // return_now is kept at zero for older clients: the expiry date is the
+        // return deadline itself, so there is no separate window any more.
         $counts = ['fresh' => 0, 'nearing_expiry' => 0, 'return_now' => 0, 'expired' => 0];
         $values = ['nearing_expiry' => 0.0, 'return_now' => 0.0, 'expired' => 0.0];
 

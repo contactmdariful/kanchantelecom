@@ -171,6 +171,20 @@ class CompletePosSaleService
         $extraKind = $item['extra_line_kind'] ?? null;
         $extraCost = (float) ($item['extra_line_cost'] ?? 0);
 
+        // Loose stock of an expiry product leaves in expiry order, whichever
+        // identical unit the till happened to pick.
+        if ($stockId && ! $isExtra && $productId) {
+            $product = Product::where('id', $productId)->first(['id', 'has_expiry', 'track_type']);
+            if ($product?->has_expiry && ! in_array($product->track_type, ['imei', 'serial'], true)) {
+                $first = StockItem::where('shop_id', $shopId)->where('product_id', $productId)
+                    ->where('status', 'in_stock')
+                    ->when($variantId, fn ($q) => $q->where('variant_id', $variantId))
+                    ->tap(fn ($q) => $this->earliestExpiryFirst($q))
+                    ->value('id');
+                $stockId = $first ?? $stockId;
+            }
+        }
+
         $cogs = 0.0;
         $costStatus = 'verified';
 
@@ -225,6 +239,12 @@ class CompletePosSaleService
         }
     }
 
+    private function earliestExpiryFirst($query): void
+    {
+        $expiry = '(SELECT b.expiry_date FROM inventory_batches b WHERE b.id = stock_items.batch_id)';
+        $query->orderByRaw("{$expiry} IS NULL")->orderByRaw($expiry)->orderBy('created_at')->orderBy('id');
+    }
+
     private function allocateInventory(Sale $sale, string $shopId, string $invoiceNo, SaleItem $saleItem, ?string $stockId, ?string $productId, ?string $variantId, int $qty, float $cogs): void
     {
         $allocIds = [];
@@ -254,7 +274,7 @@ class CompletePosSaleService
                 $query->where('variant_id', $variantId);
             }
 
-            $more = $query->orderBy('created_at')
+            $more = $query->tap(fn ($q) => $this->earliestExpiryFirst($q))
                 ->limit($need)
                 ->lock('for update skip locked')
                 ->pluck('id')
