@@ -100,7 +100,7 @@ class ActivityQueryService
     }
 
     /** @return array<string,string> */
-    private function names(array $ids): array
+    public function names(array $ids): array
     {
         $ids = array_values(array_unique(array_filter($ids)));
         $owners = DB::table('global_roles')->whereIn('user_id', $ids)->where('role', 'super_admin')->pluck('user_id')->flip();

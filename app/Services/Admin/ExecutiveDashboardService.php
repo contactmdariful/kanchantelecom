@@ -2,6 +2,8 @@
 
 namespace App\Services\Admin;
 
+use App\Models\BatchExpiryStatusView;
+use App\Services\Activity\ActivityQueryService;
 use App\Services\Authz;
 use App\Services\BdDate;
 use Illuminate\Support\Carbon;
@@ -61,8 +63,111 @@ class ExecutiveDashboardService
             'top_staff' => $topStaff,
             'activity' => $activity,
             'notifications' => $notifications,
+            'shops' => $shops = $this->buildShops($today, $vStart, $vEnd),
+            'alerts' => $this->buildAlerts($today, $shops),
+            'team_today' => $this->buildTeamToday($today),
+            'recent_activity' => app(ActivityQueryService::class)->list($uid, ['shop_id' => null, 'limit' => 10])['rows'],
             'generated_at' => Carbon::now()->toIso8601String(),
         ];
+    }
+
+    /** Each shop's own figures, so they can be compared side by side. */
+    private function buildShops(Carbon $today, Carbon $vStart, Carbon $vEnd): array
+    {
+        $range = [$vStart->toDateString(), $vEnd->toDateString()];
+        $sales = fn (array $between) => DB::table('sales')
+            ->whereIn('status', self::REVENUE_SALE_STATUSES)->whereBetween('date', $between)
+            ->groupBy('shop_id')->selectRaw('shop_id, COUNT(*) as n, SUM(total_amount) as total')->get()->keyBy('shop_id');
+        $sum = fn ($query, string $column) => $query->groupBy('shop_id')
+            ->selectRaw("shop_id, SUM($column) as total")->pluck('total', 'shop_id');
+
+        $todaySales = $sales([$today->toDateString(), $today->toDateString()]);
+        $rangeSales = $sales($range);
+        $lines = $this->soldLines($vStart, $vEnd)->groupBy('shop_id');
+        $expenses = $sum(DB::table('expenses')->whereBetween('date', $range), 'amount');
+        $money = $sum(DB::table('accounts')->where('status', 'active')->whereIn('account_type', ['cash', 'bank', 'mobile_banking']), 'current_balance');
+        $receivables = $this->openDues()->groupBy('d.shop_id')
+            ->selectRaw('d.shop_id as shop_id, SUM(d.remaining_amount) as total')->pluck('total', 'shop_id');
+        $payables = $sum(DB::table('purchases')
+            ->where(fn ($q) => $q->whereNull('status')->orWhere('status', '!=', 'cancelled'))->where('due_amount', '>', 0), 'due_amount');
+        $stock = $sum(DB::table('stock_items')->where('status', 'in_stock'), 'cost_price');
+
+        return DB::table('shops')->whereIn('status', ['active', 'suspended'])->orderBy('created_at')->orderBy('name')
+            ->get(['id', 'name', 'status'])
+            ->map(function ($shop) use ($todaySales, $rangeSales, $lines, $expenses, $money, $receivables, $payables, $stock) {
+                $id = $shop->id;
+                $profit = (float) $lines->get($id, collect())->sum(fn ($r) => $r->revenue - $r->cost);
+
+                return [
+                    'shop_id' => $id,
+                    'name' => $shop->name,
+                    'status' => $shop->status,
+                    'today_sales' => (float) ($todaySales[$id]->total ?? 0),
+                    'today_count' => (int) ($todaySales[$id]->n ?? 0),
+                    'sales' => (float) ($rangeSales[$id]->total ?? 0),
+                    'net_profit' => round($profit - (float) ($expenses[$id] ?? 0), 2),
+                    'money' => (float) ($money[$id] ?? 0),
+                    'receivables' => (float) ($receivables[$id] ?? 0),
+                    'payables' => (float) ($payables[$id] ?? 0),
+                    'stock_value' => (float) ($stock[$id] ?? 0),
+                ];
+            })->all();
+    }
+
+    /** What the owner should look at, per shop. Only non-zero counts are listed. */
+    private function buildAlerts(Carbon $today, array $shops): array
+    {
+        $names = collect($shops)->pluck('name', 'shop_id');
+        $alerts = [];
+        $add = function (string $type, $counts) use (&$alerts, $names) {
+            foreach ($counts as $shopId => $count) {
+                if ($count > 0 && isset($names[$shopId])) {
+                    $alerts[] = ['type' => $type, 'shop_id' => $shopId, 'shop_name' => $names[$shopId], 'count' => (int) $count];
+                }
+            }
+        };
+
+        $lots = BatchExpiryStatusView::query()->where('quantity_on_hand', '>', 0)
+            ->whereIn('status', ['expired', 'nearing_expiry'])->toBase()->get(['shop_id', 'status']);
+        $add('expired', $lots->where('status', 'expired')->countBy('shop_id'));
+        $add('expiring', $lots->where('status', 'nearing_expiry')->countBy('shop_id'));
+        $add('transfer_waiting', DB::table('stock_transfers')->where('status', 'sent')
+            ->groupBy('to_shop_id')->selectRaw('to_shop_id, COUNT(*) as n')->pluck('n', 'to_shop_id'));
+        $add('low_stock', DB::table('products as p')
+            ->where('p.status', 'active')->where('p.track_type', 'quantity')->where('p.low_stock_limit', '>', 0)
+            ->whereRaw('(SELECT COUNT(*) FROM stock_items si WHERE si.product_id = p.id AND si.status = ?) <= p.low_stock_limit', ['in_stock'])
+            ->groupBy('p.shop_id')->selectRaw('p.shop_id, COUNT(*) as n')->pluck('n', 'shop_id'));
+        $add('sms_failed', DB::table('sms_logs')->whereRaw('DATE(created_at) = ?', [$today->toDateString()])
+            ->where('status', 'failed')->groupBy('shop_id')->selectRaw('shop_id, COUNT(*) as n')->pluck('n', 'shop_id'));
+
+        return $alerts;
+    }
+
+    /** Who worked today, in which shop, and what they did. */
+    private function buildTeamToday(Carbon $today): array
+    {
+        $day = $today->toDateString();
+        $rows = DB::table('activity_logs')->where('created_at', '>=', $day.' 00:00:00')
+            ->whereNotNull('user_id')->whereNotNull('shop_id')->where('category', '!=', 'auth')
+            ->groupBy('user_id', 'shop_id')
+            ->selectRaw('user_id, shop_id, COUNT(*) as actions, MAX(created_at) as last_at')
+            ->orderByDesc('last_at')->limit(30)->get();
+        $sales = DB::table('sales')->whereIn('status', self::REVENUE_SALE_STATUSES)->where('date', $day)
+            ->groupBy('created_by', 'shop_id')->selectRaw('created_by, shop_id, COUNT(*) as n, SUM(total_amount) as total')
+            ->get()->keyBy(fn ($r) => $r->created_by.'|'.$r->shop_id);
+        $names = app(ActivityQueryService::class)->names($rows->pluck('user_id')->all());
+        $shops = DB::table('shops')->pluck('name', 'id');
+
+        return $rows->map(fn ($r) => [
+            'user_id' => $r->user_id,
+            'shop_id' => $r->shop_id,
+            'name' => $names[$r->user_id] ?? 'Removed user',
+            'shop_name' => $shops[$r->shop_id] ?? '',
+            'actions' => (int) $r->actions,
+            'sales_count' => (int) ($sales[$r->user_id.'|'.$r->shop_id]->n ?? 0),
+            'sales_total' => (float) ($sales[$r->user_id.'|'.$r->shop_id]->total ?? 0),
+            'last_at' => Carbon::parse($r->last_at, config('app.timezone'))->toIso8601String(),
+        ])->all();
     }
 
     /** @return array{0: Carbon, 1: Carbon} */

@@ -1,0 +1,1 @@
+import{s as r}from"./index-C5haTI8F.js";async function c(a){const{data:t,error:o}=await r.rpc("atomic_batch",{_ops:a});if(o)throw o;return t}const i=a=>[{col:"id",op:"eq",value:a}];export{c as a,i as b};
