@@ -11,7 +11,6 @@ use App\Models\PurchaseReturnReplacement;
 use App\Models\ProductVariant;
 use App\Models\StockItem;
 use App\Models\Supplier;
-use App\Models\SupplierPurchaseBalance;
 use App\Models\User;
 use App\Services\Authz;
 use Illuminate\Support\Facades\DB;
@@ -334,16 +333,29 @@ class PurchaseReturnQueryService
         }
 
         $suppliers = Supplier::where('shop_id', $shopId)->orderBy('name')->get();
+        $balances = app(\App\Services\Party\SupplierQueryService::class);
 
+        // Computed from the source rows (not the supplier_purchase_balances
+        // cache, which due payments never update). Outstanding is the same
+        // figure the rest of the app uses, so the columns add up:
+        // opening + purchases - paid - return credit.
         $out = [];
         foreach ($suppliers as $s) {
-            $balance = SupplierPurchaseBalance::where('supplier_id', $s->id)->where('shop_id', $shopId)->first();
+            $purchases = \App\Models\Purchase::where('supplier_id', $s->id)->where('status', '!=', 'cancelled');
+            $total = (float) (clone $purchases)->sum('total_amount');
+            $due = (float) (clone $purchases)->sum('due_amount');
+            $credit = (float) \App\Models\PurchaseReturn::where('supplier_id', $s->id)
+                ->where('status', 'posted')->whereNull('deleted_at')->sum('credit_applied');
+            $opening = (float) $s->opening_balance;
+            $outstanding = $balances->balance($s->id);
             $out[] = [
                 'supplier_id' => $s->id,
                 'supplier_name' => $s->name,
-                'purchase_total' => (float) ($balance->purchase_total ?? 0),
-                'paid_amount' => (float) ($balance->paid_amount ?? 0),
-                'outstanding_amount' => (float) ($balance->outstanding_amount ?? 0),
+                'opening_balance' => $opening,
+                'purchase_total' => $total,
+                'paid_amount' => round($opening + $total - $credit - $outstanding, 2),
+                'return_credit' => $credit,
+                'outstanding_amount' => $outstanding,
             ];
         }
 

@@ -81,14 +81,11 @@ class OrganizationOverviewService
             })
             ->count();
 
-        $lowStockProducts = Product::where('track_stock', true)
-            ->where('reorder_level', '>', 0)
-            ->get(['id', 'reorder_level'])
-            ->filter(function ($p) {
-                $net = InventoryLedger::where('product_id', $p->id)->selectRaw('COALESCE(SUM(quantity_in - quantity_out),0) as net')->value('net');
-
-                return (float) $net <= (float) $p->reorder_level;
-            })
+        // Same definition as the Executive Dashboard, so the two screens agree.
+        $lowStockProducts = (int) DB::table('products as p')
+            ->where('p.status', 'active')->where('p.track_type', 'quantity')
+            ->where('p.low_stock_limit', '>', 0)
+            ->whereRaw('(SELECT COUNT(*) FROM stock_items si WHERE si.product_id = p.id AND si.status = ?) <= p.low_stock_limit', ['in_stock'])
             ->count();
 
         $stats = [

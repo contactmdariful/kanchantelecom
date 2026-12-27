@@ -4,7 +4,6 @@ namespace App\Services\Sms;
 
 use App\Models\Due;
 use App\Models\Installment;
-use App\Models\InstallmentPayment;
 use App\Models\SmsAutomationRule;
 use App\Models\SmsLog;
 use App\Models\SmsSetting;
@@ -55,13 +54,17 @@ class SmsReminderService
         }
 
         if ($rule = $rules->get('installment_reminder')) {
+            app(\App\Services\Finance\InstallmentService::class)->sync($shopId);
             $rows = Installment::with(['customer', 'sale'])->where('shop_id', $shopId)
                 ->where('status', 'active')->where('remaining_amount', '>', 0)->get();
             foreach ($rows as $i) {
                 if (! $i->customer?->phone || $this->saleIsVoid($i->sale)) {
                     continue;
                 }
-                $paid = InstallmentPayment::where('installment_id', $i->id)->count();
+                // Installments covered so far, from what has been paid off the invoice.
+                $paid = (float) $i->monthly_amount > 0
+                    ? (int) floor(((float) $i->total_amount - (float) $i->remaining_amount) / (float) $i->monthly_amount + 0.0001)
+                    : 0;
                 if ($paid >= (int) $i->installment_count) {
                     continue;
                 }

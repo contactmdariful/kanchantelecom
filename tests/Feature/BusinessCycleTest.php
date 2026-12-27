@@ -310,7 +310,7 @@ class BusinessCycleTest extends TestCase
 
     public function test_stock_adjustment_and_opening_stock(): void
     {
-        [$p] = $this->phoneWithStock(0);
+        $p = $this->insert('products', ['name' => 'Cover', 'selling_price' => 1500, 'purchase_price' => 1000, 'cost_price' => 1000, 'track_type' => 'quantity']);
         $this->rpc('inv_set_opening_stock', ['_shop_id' => $this->shop->id, '_product_id' => $p['id'], '_quantity' => 3, '_unit_cost' => 1000, '_opening_date' => '2026-12-01', '_notes' => null]);
         $this->rpc('inv_adjust_stock', ['_shop_id' => $this->shop->id, '_product_id' => $p['id'], '_direction' => 'decrease', '_reason' => 'loss', '_quantity' => 1, '_unit_cost' => 1000, '_notes' => null]);
     }

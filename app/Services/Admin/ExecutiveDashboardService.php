@@ -27,6 +27,9 @@ use Illuminate\Support\Facades\DB;
  */
 class ExecutiveDashboardService
 {
+    /** A part-returned sale still counts; returns already reduce its total. */
+    private const REVENUE_SALE_STATUSES = ['confirmed', 'partially_returned'];
+
     public function run(?string $uid, ?string $range, ?string $start, ?string $end): array
     {
         if (! Authz::isSuperAdmin($uid)) {
@@ -37,7 +40,7 @@ class ExecutiveDashboardService
         [$vStart, $vEnd] = $this->resolveRange($range, $start, $end, $today);
 
         $todaySales = (float) DB::table('sales')
-            ->where('status', 'confirmed')->where('date', $today->toDateString())
+            ->whereIn('status', self::REVENUE_SALE_STATUSES)->where('date', $today->toDateString())
             ->sum('total_amount');
 
         $totals = $this->buildTotals($today, $vStart, $vEnd, $todaySales);
@@ -90,7 +93,7 @@ class ExecutiveDashboardService
         $activeShops = (int) DB::table('shops')->where('status', 'active')->count();
 
         $rangeSales = (float) DB::table('sales')
-            ->where('status', 'confirmed')
+            ->whereIn('status', self::REVENUE_SALE_STATUSES)
             ->whereBetween('date', [$vStart->toDateString(), $vEnd->toDateString()])
             ->sum('total_amount');
 
@@ -113,7 +116,7 @@ class ExecutiveDashboardService
         $bankBalance = (float) DB::table('accounts')
             ->where('status', 'active')->whereIn('account_type', ['bank', 'mobile_banking'])->sum('current_balance');
 
-        $receivables = (float) DB::table('dues')->where('status', 'pending')->sum('remaining_amount');
+        $receivables = (float) $this->openDues()->sum('d.remaining_amount');
 
         $payables = (float) DB::table('purchases')
             ->where(fn ($q) => $q->whereNull('status')->orWhere('status', '!=', 'cancelled'))
@@ -154,46 +157,53 @@ class ExecutiveDashboardService
         ];
     }
 
+    private function openDues()
+    {
+        return DB::table('dues as d')
+            ->leftJoin('sales as s', 's.id', '=', 'd.sale_id')
+            ->whereIn('d.status', ['pending', 'partial'])
+            ->where(fn ($q) => $q->whereNull('s.id')->orWhereIn('s.status', ['confirmed', 'partially_returned', 'returned']));
+    }
+
     /**
-     * Per-line gross profit: (unit_price - COALESCE(stock_item.cost_price,
-     * product.purchase_price, 0)) * quantity, for confirmed sales in range.
-     * Deliberately uses the stock_item/product cost fallback chain exactly
-     * as the original does, rather than sale_items.unit_cost (which exists
-     * in the schema but is NOT what the original RPC reads).
+     * Sold lines in the range, net of completed returns, with the same
+     * revenue and cost arithmetic as the shop's Profit report, so that the
+     * two screens agree.
      */
+    private function soldLines(Carbon $vStart, Carbon $vEnd)
+    {
+        $returned = DB::table('return_items as ri')
+            ->join('returns as r', 'r.id', '=', 'ri.return_id')
+            ->where('r.status', 'completed')
+            ->whereRaw('COALESCE(r.is_deleted, 0) = 0')
+            ->whereNotNull('ri.sale_item_id')
+            ->groupBy('ri.sale_item_id')
+            ->selectRaw('ri.sale_item_id, SUM(COALESCE(ri.quantity, 0)) as qty, SUM(COALESCE(ri.revenue_reversal, 0)) as revenue, SUM(COALESCE(ri.cogs_reversal, 0)) as cogs');
+
+        return DB::table('sale_items as si')
+            ->join('sales as s', 's.id', '=', 'si.sale_id')
+            ->leftJoinSub($returned, 'rev', 'rev.sale_item_id', '=', 'si.id')
+            ->whereIn('s.status', ['confirmed', 'partially_returned', 'returned'])
+            ->whereBetween('s.date', [$vStart->toDateString(), $vEnd->toDateString()])
+            ->selectRaw('s.shop_id, si.product_id')
+            ->selectRaw('si.quantity - COALESCE(rev.qty, 0) as qty')
+            ->selectRaw('COALESCE(si.net_amount, 0) - COALESCE(rev.revenue, 0) as revenue')
+            ->selectRaw('COALESCE(si.unit_cost, 0) * si.quantity - COALESCE(rev.cogs, 0) as cost')
+            ->get();
+    }
+
     private function sumGrossProfit(Carbon $vStart, Carbon $vEnd): float
     {
-        $rows = DB::table('sale_items as si')
-            ->join('sales as s', 's.id', '=', 'si.sale_id')
-            ->leftJoin('stock_items as sti', 'sti.id', '=', 'si.stock_item_id')
-            ->leftJoin('products as p', 'p.id', '=', 'si.product_id')
-            ->where('s.status', 'confirmed')
-            ->whereBetween('s.date', [$vStart->toDateString(), $vEnd->toDateString()])
-            ->selectRaw('si.unit_price, si.quantity, sti.cost_price, p.purchase_price')
-            ->get();
-
-        return (float) $rows->sum(function ($r) {
-            $cost = $r->cost_price ?? $r->purchase_price ?? 0;
-
-            return ((float) $r->unit_price - (float) $cost) * (float) $r->quantity;
-        });
+        return round((float) $this->soldLines($vStart, $vEnd)->sum(fn ($r) => $r->revenue - $r->cost), 2);
     }
 
     /** @return array{0: array, 1: array} */
     private function buildShopBreakdown(Carbon $vStart, Carbon $vEnd): array
     {
-        $shopItemRows = DB::table('sale_items as si')
-            ->join('sales as s', 's.id', '=', 'si.sale_id')
-            ->leftJoin('stock_items as sti', 'sti.id', '=', 'si.stock_item_id')
-            ->leftJoin('products as p', 'p.id', '=', 'si.product_id')
-            ->where('s.status', 'confirmed')
-            ->whereBetween('s.date', [$vStart->toDateString(), $vEnd->toDateString()])
-            ->selectRaw('s.shop_id, si.unit_price, si.quantity, sti.cost_price, p.purchase_price')
-            ->get()
-            ->groupBy('shop_id');
+        $shopItemRows = $this->soldLines($vStart, $vEnd)->groupBy('shop_id');
 
         $salesByShop = DB::table('sales')
-            ->where('status', 'confirmed')
+            ->whereIn('status', self::REVENUE_SALE_STATUSES)
             ->whereBetween('date', [$vStart->toDateString(), $vEnd->toDateString()])
             ->selectRaw('shop_id, SUM(total_amount) as sales')
             ->groupBy('shop_id')
@@ -203,11 +213,7 @@ class ExecutiveDashboardService
 
         $shopSales = $shops->map(function ($sh) use ($salesByShop, $shopItemRows) {
             $items = $shopItemRows->get($sh->id, collect());
-            $profit = (float) $items->sum(function ($r) {
-                $cost = $r->cost_price ?? $r->purchase_price ?? 0;
-
-                return ((float) $r->unit_price - (float) $cost) * (float) $r->quantity;
-            });
+            $profit = round((float) $items->sum(fn ($r) => $r->revenue - $r->cost), 2);
 
             return [
                 'shop_id' => $sh->id,
@@ -225,29 +231,22 @@ class ExecutiveDashboardService
 
     private function buildTopProducts(Carbon $vStart, Carbon $vEnd): array
     {
-        return DB::table('sale_items as si')
-            ->join('sales as s', 's.id', '=', 'si.sale_id')
-            ->join('products as p', 'p.id', '=', 'si.product_id')
-            ->where('s.status', 'confirmed')
-            ->whereBetween('s.date', [$vStart->toDateString(), $vEnd->toDateString()])
-            ->selectRaw('p.id as product_id, p.name, SUM(si.quantity) as qty, SUM(si.unit_price * si.quantity) as revenue')
-            ->groupBy('p.id', 'p.name')
-            ->orderByDesc('revenue')
-            ->limit(10)
-            ->get()
-            ->map(fn ($r) => [
-                'product_id' => $r->product_id,
-                'name' => $r->name,
-                'qty' => (int) $r->qty,
-                'revenue' => (float) $r->revenue,
-            ])->all();
+        $lines = $this->soldLines($vStart, $vEnd)->whereNotNull('product_id')->groupBy('product_id');
+        $names = DB::table('products')->whereIn('id', $lines->keys())->pluck('name', 'id');
+
+        return $lines->map(fn ($rows, $id) => [
+            'product_id' => $id,
+            'name' => $names[$id] ?? 'Unknown',
+            'qty' => (int) $rows->sum('qty'),
+            'revenue' => round((float) $rows->sum('revenue'), 2),
+        ])->filter(fn ($p) => $p['qty'] > 0)->sortByDesc('revenue')->take(10)->values()->all();
     }
 
     private function buildTopCustomers(Carbon $vStart, Carbon $vEnd): array
     {
         return DB::table('sales as s')
             ->join('customers as c', 'c.id', '=', 's.customer_id')
-            ->where('s.status', 'confirmed')
+            ->whereIn('s.status', self::REVENUE_SALE_STATUSES)
             ->whereBetween('s.date', [$vStart->toDateString(), $vEnd->toDateString()])
             ->selectRaw('c.id as customer_id, c.name, COUNT(s.id) as orders, SUM(s.total_amount) as spent')
             ->groupBy('c.id', 'c.name')
@@ -266,7 +265,7 @@ class ExecutiveDashboardService
     {
         return DB::table('sales as s')
             ->leftJoin('profiles as pr', 'pr.user_id', '=', 's.created_by')
-            ->where('s.status', 'confirmed')
+            ->whereIn('s.status', self::REVENUE_SALE_STATUSES)
             ->whereBetween('s.date', [$vStart->toDateString(), $vEnd->toDateString()])
             ->whereNotNull('s.created_by')
             ->selectRaw("s.created_by as user_id, COALESCE(pr.full_name, pr.email, 'Unknown') as name, COUNT(s.id) as orders, SUM(s.total_amount) as sales")
@@ -308,7 +307,7 @@ class ExecutiveDashboardService
             ->whereRaw('DATE(created_at) = ?', [$todayStr])->where('status', 'sent')->count();
         $smsFailedToday = (int) DB::table('sms_logs')
             ->whereRaw('DATE(created_at) = ?', [$todayStr])->where('status', 'failed')->count();
-        $pendingDues = (int) DB::table('dues')->where('status', 'pending')->count();
+        $pendingDues = (int) $this->openDues()->count();
 
         return [
             'sms_sent_today' => $smsSentToday,

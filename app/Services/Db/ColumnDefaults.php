@@ -83,6 +83,12 @@ class ColumnDefaults
             if ($value === '' && $col && !self::isText($col) && $col['type_name'] !== 'enum') {
                 $row[$name] = null;
             }
+            // The browser sends ISO-8601 (UTC) times; MariaDB wants shop-local "Y-m-d H:i:s".
+            if ($col && in_array($col['type_name'], ['timestamp', 'datetime', 'date'], true)
+                && is_string($value) && preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)$/', $value)) {
+                $local = \Carbon\Carbon::parse($value)->setTimezone(config('app.timezone'));
+                $row[$name] = $local->format($col['type_name'] === 'date' ? 'Y-m-d' : 'Y-m-d H:i:s');
+            }
         }
 
         return $row;

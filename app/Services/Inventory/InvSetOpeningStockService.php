@@ -67,6 +67,11 @@ class InvSetOpeningStockService
                 'created_by' => $uid,
             ]);
 
+            app(CountedStockUnits::class)->apply(
+                $uid, $shopId, $productId, 'increase', $quantity, $unitCost,
+                'opening_stock', $openingStock->id, $notes,
+            );
+
             return ['opening_stock_id' => $openingStock->id];
         });
     }

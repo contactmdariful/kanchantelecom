@@ -59,6 +59,11 @@ class QueryExecutor
                     : ColumnDefaults::blankToNull($real, $payload);
             }
 
+            // Installment plans follow their invoice's due (see InstallmentService).
+            if ($action === 'select' && $table === 'installments' && auth()->id()) {
+                app(\App\Services\Finance\InstallmentService::class)->sync(\App\Services\Authz::currentShopId(auth()->id()));
+            }
+
             $handler = fn () => match ($action) {
                 'select' => $this->doSelect($table, $spec),
                 'insert' => $this->doInsert($table, $spec),

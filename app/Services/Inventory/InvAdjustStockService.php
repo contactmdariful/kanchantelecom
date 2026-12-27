@@ -67,6 +67,11 @@ class InvAdjustStockService
                 'created_by' => $uid,
             ]);
 
+            app(CountedStockUnits::class)->apply(
+                $uid, $shopId, $productId, $direction === 'increase' ? 'increase' : 'decrease', $quantity, $unitCost,
+                $direction === 'increase' ? 'adjustment_in' : 'adjustment_out', $adjustment->id, $notes,
+            );
+
             return ['adjustment_id' => $adjustment->id];
         });
     }

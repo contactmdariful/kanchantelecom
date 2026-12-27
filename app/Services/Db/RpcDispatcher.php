@@ -385,6 +385,7 @@ class RpcDispatcher
                     $uid,
                     $args,
                 ),
+                'create_installment_plan' => app(\App\Services\Finance\InstallmentService::class)->create($uid, $this->unprefixedArgs($args, ['sale_id', 'count', 'start_date', 'guarantor_name', 'guarantor_phone'])),
                 'hard_delete_account' => app(\App\Services\Finance\HardDeleteAccountService::class)->delete(
                     $uid,
                     $args['_account_id'] ?? $args['account_id'],

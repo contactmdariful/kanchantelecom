@@ -93,7 +93,8 @@ class CompletePosSaleService
             $due = $total - $paid;
 
             if (! $customerId) {
-                $customerId = Customer::where('customer_type', 'walk_in')
+                // New shops create the walk-in customer as 'walkin'.
+                $customerId = Customer::whereIn('customer_type', ['walkin', 'walk_in'])
                     ->where('shop_id', $shopId)
                     ->value('id');
             }
