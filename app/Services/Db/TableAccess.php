@@ -281,6 +281,13 @@ class TableAccess
         $super = self::isSuper();
         $deny = fn () => throw new \RuntimeException("new row violates row-level security policy for table \"{$table}\"");
 
+        // The creator of a record is always the signed-in user.
+        if (! $insert) {
+            unset($row['created_by']);
+        } elseif (in_array('created_by', TableModelMap::newInstance($table)->getFillable(), true)) {
+            $row['created_by'] = $uid;
+        }
+
         // Inside a shop, even a super admin writes only to that shop.
         if (self::isShopTable($table) && (! $super || Authz::requestedShop($uid) !== null)) {
             if ($insert) {

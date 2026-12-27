@@ -53,7 +53,7 @@ class CreatePersonalLedgerTransactionService
         $purpose = $payload['purpose'] ?? null;
         $notes = $payload['notes'] ?? null;
         $date = $payload['date'] ?? BdDate::today();
-        $createdBy = $payload['created_by'] ?? $uid;
+        $createdBy = $uid; // never taken from the browser
 
         if ($amount <= 0) {
             throw new \RuntimeException('Amount must be greater than 0');

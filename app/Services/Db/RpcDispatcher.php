@@ -67,6 +67,12 @@ class RpcDispatcher
 
         try {
             $result = match ($name) {
+                'list_activity' => app(\App\Services\Activity\ActivityQueryService::class)->list($uid, [
+                    'shop_id' => $args['_shop_id'] ?? null, 'user_id' => $args['_user_id'] ?? null,
+                    'category' => $args['_category'] ?? null, 'from' => $args['_from'] ?? null, 'to' => $args['_to'] ?? null,
+                    'search' => $args['_search'] ?? null, 'limit' => $args['_limit'] ?? 50, 'offset' => $args['_offset'] ?? 0,
+                ]),
+                'list_shop_people' => app(\App\Services\Activity\ActivityQueryService::class)->people($uid, (string) ($args['_shop_id'] ?? '')),
                 'warranty_search' => app(\App\Services\Warranty\WarrantyService::class)->search($uid, (string) ($args['_query'] ?? '')),
                 'warranty_supplier_for' => app(\App\Services\Warranty\WarrantyService::class)->supplierFor($uid, (string) ($args['_stock_item_id'] ?? '')),
                 'warranty_create_claim' => app(\App\Services\Warranty\WarrantyService::class)->create($uid, (array) ($args['_payload'] ?? [])),
@@ -149,7 +155,7 @@ class RpcDispatcher
                     $shopId,
                     $args['_transaction_id'] ?? $args['transaction_id'],
                     $args['_reason'] ?? $args['reason'],
-                    $args['_voided_by'] ?? $args['voided_by'] ?? $uid,
+                    $uid,
                 ),
 
                 'cancel_purchase' => app(CancelPurchaseService::class)->run($uid, $args['_purchase_id'] ?? $args['purchase_id']),

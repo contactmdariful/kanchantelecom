@@ -19,6 +19,14 @@ trait BelongsToShop
     {
         static::addGlobalScope(new ShopScope);
 
+        // "Who did it": the columns defaulted to auth.uid() in the original
+        // database, so fill them when a service did not.
+        static::creating(function ($model) {
+            if (Auth::check() && empty($model->created_by) && in_array('created_by', $model->getFillable(), true)) {
+                $model->created_by = Auth::id();
+            }
+        });
+
         static::creating(function ($model) {
             if (empty($model->shop_id) && Auth::check()) {
                 $shopId = Authz::currentShopId(Auth::id());

@@ -83,7 +83,42 @@ class EdgeFunctionController extends Controller
             default => [501, ['error' => ['code' => 'NOT_IMPLEMENTED', 'message' => "Edge function '{$name}' not yet ported"]]],
         };
 
+        if ($status < 300 && empty($responseBody['error'])) {
+            $this->recordActivity($callerId, $name, (array) $body, (array) $responseBody);
+        }
+
         return response()->json($responseBody, $status);
+    }
+
+    /** Staff, shop and message actions for the "who did what" history. */
+    private function recordActivity(?string $callerId, string $name, array $body, array $response): void
+    {
+        $text = fn (mixed ...$v) => (string) collect($v)->first(fn ($x) => is_string($x) && $x !== '', '');
+        $person = fn (?string $id) => $id ? (string) \Illuminate\Support\Facades\DB::table('profiles')->where('user_id', $id)->value('full_name') : '';
+        $verb = ucfirst(str_replace('_', ' ', $text($body['action'] ?? null)));
+        $shop = $text($body['shop_id'] ?? null) ?: null;
+
+        [$category, $label, $what] = match ($name) {
+            'create-shop-staff' => ['staff', 'Added staff', $text(data_get($body, 'user.full_name'), data_get($body, 'user.email'))],
+            'manage-shop-staff' => ['staff', "Staff: {$verb}", $person($body['user_id'] ?? null)],
+            'create-user' => ['staff', 'Created user', $text($body['full_name'] ?? null, $body['email'] ?? null)],
+            'create-organization-user' => ['staff', 'Created organization user', $text(data_get($body, 'user.full_name'), data_get($body, 'user.email'))],
+            'manage-organization-user' => ['staff', "User: {$verb}", $person($body['user_id'] ?? null)],
+            'create-shop-with-admin' => ['shop', 'Created shop', $text(data_get($body, 'shop.name'))],
+            'manage-shop-lifecycle' => ['shop', "Shop: {$verb}", (string) \Illuminate\Support\Facades\DB::table('shops')->where('id', $shop)->value('name')],
+            'update-shop-settings' => ['settings', 'Updated shop settings', ''],
+            'send-sms' => ['sms', 'Sent an SMS', $text($body['phone'] ?? null, $body['to'] ?? null)],
+            'sms-reminder-cron' => ['sms', 'Sent due reminders', ''],
+            'fresh-stock-reset' => ['stock', 'Fresh stock reset', ''],
+            default => [null, null, null],
+        };
+
+        if ($category !== null) {
+            if ($name === 'create-shop-with-admin') {
+                $shop = $text(data_get($response, 'shop.id'), $response['shop_id'] ?? null) ?: null;
+            }
+            app(\App\Services\Activity\ActivityRecorder::class)->event($callerId, $shop, $category, $label, $what);
+        }
     }
 
     protected function signInWithIdentifier(array $body): array

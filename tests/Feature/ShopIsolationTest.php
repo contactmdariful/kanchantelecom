@@ -291,4 +291,74 @@ class ShopIsolationTest extends TestCase
         $run('cancel_sale', ['_sale_id' => $sale]);
         $this->assertSame('in_stock', DB::table('stock_items')->where('id', $unit->id)->value('status'));
     }
+
+    public function test_every_action_is_recorded_with_who_did_it(): void
+    {
+        $h = ['X-Shop-Id' => $this->a->id];
+        $account = $this->made[$this->a->id]['account'];
+        $staff = User::create(['name' => 'Counter Boy', 'email' => 's@t.test', 'password' => Hash::make('secret123')]);
+        UserShopRole::create(['user_id' => $staff->id, 'shop_id' => $this->a->id, 'role' => 'sales_staff', 'status' => 'active']);
+        UserActiveShop::create(['user_id' => $staff->id, 'shop_id' => $this->a->id]);
+        DB::table('activity_logs')->delete();
+
+        $unit = DB::table('stock_items')->where('shop_id', $this->a->id)->where('status', 'in_stock')->first();
+        $customer = DB::table('customers')->where('shop_id', $this->a->id)->where('name', 'ALPHA Customer')->value('id');
+        $run = function (User $u, string $fn, array $args) use ($h) {
+            Sanctum::actingAs($u);
+
+            return $this->postJson("/api/db/rpc/$fn", ['args' => $args], $h)->assertJsonPath('error', null)->json('data');
+        };
+
+        $run($staff, 'complete_pos_sale', ['_payload' => ['invoice_no' => 'W-1', 'customer_id' => $customer, 'paid_amount' => 100, 'customer_paid' => 100,
+            'items' => [['product_id' => $unit->product_id, 'stock_item_id' => $unit->id, 'quantity' => 1, 'unit_price' => 1500]],
+            'payments' => [['account_id' => $account, 'amount' => 100]]]]);
+        $sale = DB::table('sales')->where('invoice_no', 'W-1')->value('id');
+        $run($this->adminA, 'collect_sale_due', ['_sale_id' => $sale, '_amount' => 200, '_account_id' => $account]);
+        $run($this->adminA, 'post_cash_transaction', ['p_kind' => 'cash_out', 'p_account_id' => $account, 'p_amount' => 40, 'p_note' => 'tea']);
+        $txn = DB::table('transactions')->where('shop_id', $this->a->id)->where('note', 'tea')->value('id');
+        $run($this->adminA, 'void_cash_transaction', ['_transaction_id' => $txn, '_reason' => 'wrong entry']);
+        $run($this->owner, 'post_expense', ['_date' => now()->toDateString(), '_category' => 'Rent', '_amount' => 75, '_account_id' => $account]);
+
+        Sanctum::actingAs($this->adminA);
+        $this->postJson('/api/db/query', ['table' => 'products', 'action' => 'update', 'payload' => ['selling_price' => 1600],
+            'filters' => [['col' => 'id', 'op' => 'eq', 'value' => $this->made[$this->a->id]['product']]]], $h)->assertJsonPath('error', null);
+        $this->postJson('/api/db/query', ['table' => 'customers', 'action' => 'insert', 'payload' => ['name' => 'New Buyer', 'phone' => '01911111111']], $h)->assertJsonPath('error', null);
+        // A refused action leaves no line.
+        $this->postJson('/api/db/rpc/post_expense', ['args' => ['_category' => 'x', '_amount' => -1]], $h);
+
+        $list = $run($this->adminA, 'list_activity', ['_limit' => 50]);
+        $lines = collect($list['rows'])->map(fn ($r) => $r['user_name'].' | '.$r['summary'].' | '.$r['amount'])->implode("\n");
+        $this->assertSame(7, $list['total'], $lines);
+        foreach (['Counter Boy | New sale · W-1 · ALPHA Customer | 1500', 'a@t.test | Collected due · W-1 · ALPHA Customer | 200',
+            'a@t.test | Cash Out · ALPHA Cash · tea | 40', 'a@t.test | Voided cash entry', 'wrong entry',
+            'o (Owner) | Added expense · Rent | 75', 'Edited product · ALPHA Phone · selling price 1500', '→ 1600', 'Added customer · New Buyer'] as $expected) {
+            $this->assertStringContainsString($expected, $lines);
+        }
+
+        // Staff see their own lines; the other shop sees none of them.
+        $this->assertSame(1, $run($staff, 'list_activity', [])['total']);
+        Sanctum::actingAs($this->adminB);
+        $this->assertSame(0, $this->postJson('/api/db/rpc/list_activity', ['args' => []])->json('data.total'));
+        $this->assertStringContainsString('access', $this->postJson('/api/db/rpc/list_activity', ['args' => ['_shop_id' => $this->a->id]])->json('error.message'));
+        // The owner sees every shop from the Organization panel.
+        Sanctum::actingAs($this->owner);
+        $this->assertSame(7, $this->postJson('/api/db/rpc/list_activity', ['args' => []])->json('data.total'));
+        $this->assertSame(1, $this->postJson('/api/db/rpc/list_activity', ['args' => ['_user_id' => $staff->id]])->json('data.total'));
+    }
+
+    public function test_records_remember_their_creator_and_it_cannot_be_forged(): void
+    {
+        Sanctum::actingAs($this->adminA);
+        $h = ['X-Shop-Id' => $this->a->id];
+        foreach (['transactions', 'sales', 'expenses', 'purchases', 'stock_movements'] as $table) {
+            $this->assertSame(0, DB::table($table)->where('shop_id', $this->a->id)->whereNull('created_by')->count(), "$table without creator");
+        }
+        $account = $this->made[$this->a->id]['account'];
+        $this->postJson('/api/db/rpc/atomic_batch', ['args' => ['_ops' => [
+            ['table' => 'transactions', 'action' => 'insert', 'payload' => ['account_id' => $account, 'amount' => 5, 'type' => 'debit', 'reference_type' => 'transfer_out', 'created_by' => $this->adminB->id]],
+        ]]], $h)->assertJsonPath('error', null);
+        $row = DB::table('transactions')->where('reference_type', 'transfer_out')->where('shop_id', $this->a->id)->first();
+        $this->assertSame($this->adminA->id, $row->created_by);
+        $this->assertStringContainsString('Transfer between accounts', DB::table('activity_logs')->orderByDesc('created_at')->where('category', 'account')->value('summary'));
+    }
 }

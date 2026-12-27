@@ -183,6 +183,8 @@ class PortalLoginService
 
         $token = $user->createToken('api')->plainTextToken;
 
+        app(\App\Services\Activity\ActivityRecorder::class)->event($user->id, $isOrgUser ? null : ($shopIds[0] ?? null), 'auth', 'Signed in');
+
         return [
             'status' => 200,
             'body' => [
