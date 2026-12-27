@@ -203,4 +203,25 @@ class StockTransferTest extends TestCase
         $this->assertSame(['L-SOON', 'L-SOON', 'L-SOON', 'L-LATE'], $units);
         $this->assertSame(1, (int) DB::table('products')->where('shop_id', $this->b->id)->where('name', 'Cream')->value('has_expiry'));
     }
+
+    public function test_a_suspended_shop_takes_no_new_entries(): void
+    {
+        $cash = Account::create(['shop_id' => $this->a->id, 'name' => 'Cash', 'account_type' => 'cash', 'status' => 'active', 'opening_balance' => 1000, 'current_balance' => 1000]);
+        $this->a->update(['status' => 'suspended']);
+        $unit = $this->unit('111111111111111', $this->a);
+
+        foreach ([
+            ['complete_pos_sale', ['_payload' => ['invoice_no' => 'X-1', 'paid_amount' => 15000, 'items' => [['product_id' => $this->phone->id, 'stock_item_id' => $unit, 'quantity' => 1, 'unit_price' => 15000]],
+                'payments' => [['account_id' => $cash->id, 'amount' => 15000]]]]],
+            ['post_expense', ['_date' => now()->toDateString(), '_category' => 'Rent', '_amount' => 10, '_account_id' => $cash->id]],
+            ['post_cash_transaction', ['p_kind' => 'cash_out', 'p_account_id' => $cash->id, 'p_amount' => 10]],
+            ['send_stock_transfer', ['_payload' => ['from_shop' => $this->a->id, 'to_shop' => $this->b->id, 'items' => [['stock_item_id' => $unit]]]]],
+        ] as [$name, $args]) {
+            foreach ([$this->adminA, $this->owner] as $user) {
+                $this->assertNotNull($this->rpc($user, $this->a, $name, $args)['error'], "$name went through in a suspended shop");
+            }
+        }
+        $this->assertSame(2, $this->stock($this->a, 'Phone X'));
+        $this->assertSame(0, DB::table('sales')->count() + DB::table('expenses')->count() + DB::table('transactions')->count());
+    }
 }
