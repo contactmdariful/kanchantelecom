@@ -175,13 +175,29 @@ class TableAccess
                 ->where(fn ($q) => $q->where('is_builtin', true)->orWhere('shop_id', $shopId));
         }
 
+        // Role and permission rows carry a shop_id but are not shop-scoped by
+        // the model: inside a shop show that shop's rows (and one's own).
+        $inShop = Authz::requestedShop($uid);
+        if (in_array($table, ['user_shop_roles', 'user_permissions'], true)) {
+            $current = self::shopId();
+            $own = $table.'.user_id';
+            if (self::isSuper() && $inShop === null) {
+                return $query;
+            }
+            if (self::isSuper() || Authz::hasShopRole($uid, $current, self::A)) {
+                return $query->where(fn ($q) => $q->where($table.'.shop_id', $current)->orWhere($own, $uid));
+            }
+
+            return $query->where($own, $uid);
+        }
+
         if (self::isSuper()) {
             return $query;
         }
 
         match ($table) {
             'global_roles' => $query->where('user_id', $uid),
-            'user_shop_roles', 'user_permissions', 'shop_staff_profiles' => Authz::hasShopRole($uid, self::shopId(), self::A)
+            'shop_staff_profiles' => Authz::hasShopRole($uid, self::shopId(), self::A)
                 ? $query
                 : $query->where($table.'.user_id', $uid),
             'profiles' => $query->where(function ($q) use ($uid) {
@@ -265,7 +281,8 @@ class TableAccess
         $super = self::isSuper();
         $deny = fn () => throw new \RuntimeException("new row violates row-level security policy for table \"{$table}\"");
 
-        if (self::isShopTable($table) && ! $super) {
+        // Inside a shop, even a super admin writes only to that shop.
+        if (self::isShopTable($table) && (! $super || Authz::requestedShop($uid) !== null)) {
             if ($insert) {
                 // Staff tables are governed per row shop ("admin of THAT shop").
                 $keep = in_array($table, ['user_shop_roles', 'user_permissions'], true)

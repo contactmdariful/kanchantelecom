@@ -61,6 +61,10 @@ class RpcDispatcher
             $args['_'.$base] ??= $value;
         }
 
+        if (($refused = $this->refuseForeignShop($name, $args, $uid)) !== null) {
+            return $refused;
+        }
+
         try {
             $result = match ($name) {
                 'warranty_search' => app(\App\Services\Warranty\WarrantyService::class)->search($uid, (string) ($args['_query'] ?? '')),
@@ -701,6 +705,74 @@ class RpcDispatcher
             $g('memo_url'),
             $g('supplier_id'),
         ];
+    }
+
+
+    /**
+     * Server actions that name a shop may only name one the caller belongs to
+     * and, when made from inside a shop, only that shop.
+     */
+    private function refuseForeignShop(string $name, array $args, ?string $uid): ?array
+    {
+        // These are exactly the actions for moving between shops.
+        if (in_array($name, ['set_active_shop', 'create_shop_impersonation'], true)) {
+            return null;
+        }
+
+        $payload = $args['_payload'] ?? $args['payload'] ?? [];
+        $named = array_filter([
+            $args['_shop_id'] ?? null,
+            is_array($payload) ? ($payload['shop_id'] ?? $payload['_shop_id'] ?? null) : null,
+        ], fn ($id) => is_string($id) && $id !== '');
+
+        $current = Authz::requestedShop($uid);
+
+        foreach ($named as $id) {
+            $allowed = $current !== null ? $id === $current
+                : ($uid && (Authz::isSuperAdmin($uid) || Authz::isShopMember($uid, $id)));
+
+            if (! $allowed) {
+                return ['data' => null, 'error' => ['message' => 'You do not have access to this shop.', 'code' => '42501']];
+            }
+        }
+
+        // Records are named by id. Inside a shop none of them may belong to
+        // another one - several services look records up across shops and
+        // trust the caller's role.
+        if ($current !== null && $this->namesForeignRecord($args, $current)) {
+            return ['data' => null, 'error' => ['message' => 'This record belongs to another shop.', 'code' => '42501']];
+        }
+
+        return null;
+    }
+
+    private const SHOP_RECORD_TABLES = [
+        'accounts', 'customers', 'suppliers', 'products', 'stock_items', 'sales', 'sale_items', 'purchases',
+        'transactions', 'expenses', 'due_collections', 'returns', 'purchase_returns', 'damaged_items',
+        'warranty_claims', 'inventory_batches', 'installments', 'installment_payments',
+        'personal_ledger_people', 'personal_ledger_transactions', 'daily_closings', 'inventory_drift_alerts',
+    ];
+
+    private function namesForeignRecord(array $args, string $shopId): bool
+    {
+        $ids = [];
+        array_walk_recursive($args, function ($value) use (&$ids) {
+            if (is_string($value) && \Illuminate\Support\Str::isUuid($value)) {
+                $ids[$value] = true;
+            }
+        });
+
+        if (! $ids) {
+            return false;
+        }
+
+        foreach (self::SHOP_RECORD_TABLES as $table) {
+            if (\Illuminate\Support\Facades\DB::table($table)->whereIn('id', array_keys($ids))->where('shop_id', '!=', $shopId)->exists()) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
 

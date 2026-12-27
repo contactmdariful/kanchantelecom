@@ -51,7 +51,7 @@ class ShopImpersonationService
         }
 
         // Sweep stale tokens, matching the original function's own cleanup step.
-        ShopImpersonationToken::where(function ($q) {
+        ShopImpersonationToken::withoutShopScope()->where(function ($q) {
             $q->where('expires_at', '<', now()->subHour())
                 ->orWhere(function ($q2) {
                     $q2->whereNotNull('used_at')->where('used_at', '<', now()->subHour());
@@ -94,7 +94,7 @@ class ShopImpersonationService
         $hash = hash('sha256', $token);
 
         return DB::transaction(function () use ($uid, $hash, $ip, $ua) {
-            $tok = ShopImpersonationToken::where('token_hash', $hash)->lockForUpdate()->first();
+            $tok = ShopImpersonationToken::withoutShopScope()->where('token_hash', $hash)->lockForUpdate()->first();
             if (! $tok) {
                 throw new \Exception('Invalid or unknown impersonation token');
             }
@@ -153,7 +153,7 @@ class ShopImpersonationService
         }
 
         return DB::transaction(function () use ($uid, $sessionId) {
-            $sess = ShopImpersonationSession::where('id', $sessionId)->lockForUpdate()->first();
+            $sess = ShopImpersonationSession::withoutShopScope()->where('id', $sessionId)->lockForUpdate()->first();
             if (! $sess) {
                 return [];
             }

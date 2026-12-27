@@ -17,8 +17,9 @@ use Illuminate\Support\Facades\Auth;
  *  - No authenticated user (console, queue worker, unauthenticated request)
  *    -> scope is not applied, caller is trusted (mirrors how migrations/
  *       seeders/service-role Supabase access bypassed RLS).
- *  - Authenticated super admin -> scope is not applied (mirrors
- *       is_super_admin(...) OR ... in every policy).
+ *  - Authenticated super admin outside a shop (Organization panel, no
+ *       X-Shop-Id) -> scope is not applied; inside a shop the same
+ *       restriction as for that shop's own users applies.
  *  - Authenticated ordinary user with a valid active shop -> rows are
  *       restricted to that shop_id.
  *  - Authenticated ordinary user with NO valid active shop -> query is
@@ -40,7 +41,9 @@ class ShopScope implements Scope
             return;
         }
 
-        if (Authz::isSuperAdmin($user->id)) {
+        // A super admin is unrestricted in the Organization panel, but not
+        // while working inside one shop.
+        if (Authz::requestedShop($user->id) === null && Authz::isSuperAdmin($user->id)) {
             return;
         }
 

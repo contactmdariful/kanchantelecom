@@ -80,6 +80,10 @@ class Authz
             return false;
         }
 
+        if (self::isOwnerInsideShop($uid, $shopId)) {
+            return true;
+        }
+
         return UserShopRole::where('user_id', $uid)
             ->where('shop_id', $shopId)
             ->where('status', 'active')
@@ -91,6 +95,10 @@ class Authz
     {
         if (! $uid || ! $shopId) {
             return false;
+        }
+
+        if (self::isOwnerInsideShop($uid, $shopId)) {
+            return true;
         }
 
         return UserShopRole::where('user_id', $uid)
@@ -141,6 +149,10 @@ class Authz
             return null;
         }
 
+        if (($requested = self::requestedShop($uid)) !== null) {
+            return $requested;
+        }
+
         $row = UserActiveShop::where('user_id', $uid)->first();
         if (! $row) {
             return null;
@@ -151,6 +163,57 @@ class Authz
         }
 
         return null;
+    }
+
+    /**
+     * A super admin who has opened a shop acts there as that shop's admin.
+     * Uses only the header so that the membership checks can call it.
+     */
+    private static function isOwnerInsideShop(string $uid, string $shopId): bool
+    {
+        if (! app()->bound('request') || (string) request()->header('X-Shop-Id', '') !== $shopId) {
+            return false;
+        }
+
+        return $uid === (\Illuminate\Support\Facades\Auth::id() ?? auth('sanctum')->id()) && self::isSuperAdmin($uid);
+    }
+
+    /**
+     * The shop this request was made from (X-Shop-Id, sent by the shop
+     * portal). It keeps every browser tab on its own shop - so a second tab
+     * switching shops cannot redirect writes - and confines a super admin who
+     * is working inside one shop to that shop's rows.
+     */
+    public static function requestedShop(?string $uid): ?string
+    {
+        if (! $uid || ! app()->bound('request')) {
+            return null;
+        }
+
+        $request = request();
+        $id = (string) $request->header('X-Shop-Id', '');
+
+        if ($id === '' || $uid !== (\Illuminate\Support\Facades\Auth::id() ?? auth('sanctum')->id())) {
+            return null;
+        }
+
+        $key = "shop_context.{$uid}.{$id}";
+
+        if (! $request->attributes->has($key)) {
+            $allowed = self::isShopMember($uid, $id) || (self::isSuperAdmin($uid) && Shop::whereKey($id)->exists());
+            $request->attributes->set($key, $allowed);
+        }
+
+        if (! $request->attributes->get($key)) {
+            // Access to the selected shop was removed: behave as before (no
+            // shop) so the user can still pick another one.
+            if (UserActiveShop::where('user_id', $uid)->value('shop_id') === $id) {
+                return null;
+            }
+            abort(403, 'You do not have access to this shop.');
+        }
+
+        return $id;
     }
 
     /**

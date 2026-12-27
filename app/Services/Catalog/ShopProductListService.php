@@ -28,7 +28,8 @@ class ShopProductListService
         int $limit = 50,
         int $offset = 0
     ): array {
-        if (! $callerId || ! UserShopRole::where('user_id', $callerId)->where('shop_id', $shopId)->exists()) {
+        // The owner working inside the shop (Open shop) has no role row there.
+        if (! $callerId || (! \App\Services\Authz::isSuperAdmin($callerId) && ! UserShopRole::where('user_id', $callerId)->where('shop_id', $shopId)->exists())) {
             abort(403, 'Not authorized');
         }
 
