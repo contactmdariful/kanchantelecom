@@ -15,6 +15,8 @@ use Illuminate\Support\Facades\Route;
 
 Route::post('/auth/register', [AuthController::class, 'register']);
 Route::post('/auth/login', [AuthController::class, 'login']);
+Route::post('/auth/forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:5,1');
+Route::post('/auth/reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:10,1');
 
 // Supabase Edge Functions equivalent (`supabase.functions.invoke(name, ...)`).
 // Deliberately public (matches the originals' `verify_jwt: false` config) -

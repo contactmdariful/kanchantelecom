@@ -107,7 +107,7 @@ class EdgeFunctionController extends Controller
             'create-shop-with-admin' => ['shop', 'Created shop', $text(data_get($body, 'shop.name'))],
             'manage-shop-lifecycle' => ['shop', "Shop: {$verb}", (string) \Illuminate\Support\Facades\DB::table('shops')->where('id', $shop)->value('name')],
             'update-shop-settings' => ['settings', 'Updated shop settings', ''],
-            'send-sms' => ['sms', 'Sent an SMS', $text($body['phone'] ?? null, $body['to'] ?? null)],
+            'send-sms' => ['sms', 'Sent an SMS', $text($body['recipient_name'] ?? null, $body['recipient_phone'] ?? null)],
             'sms-reminder-cron' => ['sms', 'Sent due reminders', ''],
             'fresh-stock-reset' => ['stock', 'Fresh stock reset', ''],
             default => [null, null, null],

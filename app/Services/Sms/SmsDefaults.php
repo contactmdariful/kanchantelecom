@@ -49,7 +49,7 @@ class SmsDefaults
         });
     }
 
-    private function createMissing(string $shopId, string $name): int
+    public function createMissing(string $shopId, string $name): int
     {
         $created = 0;
 

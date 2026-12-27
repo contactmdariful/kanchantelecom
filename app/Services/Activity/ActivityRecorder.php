@@ -73,6 +73,8 @@ class ActivityRecorder
         'warranty_create_claim' => ['warranty', 'Received warranty claim', 'warranty_claims', 'data.claim_id', null],
         'warranty_advance_claim' => ['warranty', 'Updated warranty claim', 'warranty_claims', 'data.claim_id', null],
         'create_installment_plan' => ['due', 'Created instalment plan', 'sales', 'sale_id', null],
+        'org_save_integrations' => ['settings', 'Changed SMS / email settings', null, null, null],
+        'org_set_shop_sms' => ['settings', 'Switched shop SMS', null, null, null],
         'send_stock_transfer' => ['stock', 'Sent stock to another shop', 'stock_transfers', 'data.id', null],
         'receive_stock_transfer' => ['stock', 'Received stock from another shop', 'stock_transfers', 'data.id', null],
         'cancel_stock_transfer' => ['stock', 'Cancelled stock transfer', 'stock_transfers', 'data.id', null],

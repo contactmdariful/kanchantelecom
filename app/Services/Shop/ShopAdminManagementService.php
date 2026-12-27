@@ -95,8 +95,22 @@ class ShopAdminManagementService
             'sent_count' => (int) $invite->sent_count + 1, 'expires_at' => $expires, 'temp_password' => $password,
         ])->save();
 
+        $delivered = false;
+        $mailer = app(\App\Services\Org\OrganizationMailer::class);
+        if ($mailer->ready() && $invite->recipient_email) {
+            try {
+                $mailer->send($invite->recipient_email, 'Your shop account',
+                    "Your shop account is ready.\n\nSign in: ".$mailer->siteUrl()."/shop/login\nEmail: {$invite->recipient_email}\n"
+                    ."Temporary password: {$password}\n\nYou will be asked to choose a new password. "
+                    ."This password works until ".$expires->format('d M Y').'.');
+                $delivered = true;
+            } catch (\Throwable $e) {
+                report($e);
+            }
+        }
+
         return [200, [
-            'ok' => true, 'delivered' => false, 'recipient_email' => $invite->recipient_email,
+            'ok' => true, 'delivered' => $delivered, 'recipient_email' => $invite->recipient_email,
             'login_url' => $invite->login_url, 'temp_password' => $password, 'resent' => $resend,
             'expires_at' => $expires->toIso8601String(),
         ]];

@@ -167,4 +167,64 @@ class AuthController extends Controller
 
         return response()->json(['user' => $request->user()]);
     }
+
+    /**
+     * Mails a one-hour reset link. The answer is the same whether or not the
+     * address has an account.
+     */
+    public function forgotPassword(Request $request)
+    {
+        $email = strtolower(trim($request->validate(['email' => ['required', 'email', 'max:255']])['email']));
+        $mailer = app(\App\Services\Org\OrganizationMailer::class);
+        if (! $mailer->ready()) {
+            return response()->json(['configured' => false]);
+        }
+
+        $user = User::whereRaw('LOWER(email) = ?', [$email])->first();
+        $status = $user ? (Profile::where('user_id', $user->id)->value('status') ?? 'active') : null;
+        $recent = DB::table('password_reset_tokens')->where('email', $email)->where('created_at', '>', now()->subMinutes(2))->exists();
+
+        if ($user && in_array($status, ['active', 'pending'], true) && ! $recent) {
+            $token = \Illuminate\Support\Str::random(64);
+            DB::table('password_reset_tokens')->updateOrInsert(['email' => $email], ['token' => Hash::make($token), 'created_at' => now()]);
+            $link = $mailer->siteUrl().'/reset-password?token='.$token.'&email='.urlencode($email);
+            // After the response, so the wait does not show whether the account exists.
+            \Illuminate\Support\defer(function () use ($mailer, $email, $link) {
+                try {
+                    $mailer->send($email, 'Reset your password',
+                        "Open this link to choose a new password:\n\n{$link}\n\nIt works for one hour. If you did not ask for it, ignore this email.");
+                } catch (\Throwable $e) {
+                    report($e);
+                }
+            });
+        }
+
+        return response()->json(['configured' => true]);
+    }
+
+    public function resetPassword(Request $request)
+    {
+        $data = $request->validate([
+            'email' => ['required', 'email', 'max:255'],
+            'token' => ['required', 'string', 'max:128'],
+            'password' => ['required', 'string', 'min:8'],
+        ]);
+        $email = strtolower(trim($data['email']));
+        $row = DB::table('password_reset_tokens')->where('email', $email)->first();
+        $user = User::whereRaw('LOWER(email) = ?', [$email])->first();
+
+        if (! $row || ! $user || now()->subHour()->greaterThan($row->created_at) || ! Hash::check($data['token'], $row->token)) {
+            return response()->json(['message' => 'This link is no longer valid. Ask for a new one.'], 422);
+        }
+
+        DB::transaction(function () use ($user, $email, $data) {
+            $user->forceFill(['password' => Hash::make($data['password'])])->save();
+            Profile::where('user_id', $user->id)->update(['must_change_password' => false, 'password_changed_at' => now()]);
+            DB::table('password_reset_tokens')->where('email', $email)->delete();
+            DB::table('personal_access_tokens')->where('tokenable_id', $user->id)->delete();
+        });
+        app(\App\Services\Activity\ActivityRecorder::class)->event($user->id, '', 'auth', 'Reset password by email');
+
+        return response()->json(['ok' => true]);
+    }
 }

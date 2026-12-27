@@ -7,6 +7,7 @@ use App\Models\SmsLog;
 use App\Models\SmsSetting;
 use App\Models\SmsTemplate;
 use App\Services\Authz;
+use App\Services\Org\OrganizationIntegrations;
 use Illuminate\Support\Facades\Http;
 
 /**
@@ -76,7 +77,13 @@ class SendSmsService
             return [200, ['ok' => false, 'status' => 'skipped', 'reason' => 'rule_disabled']];
         }
 
-        if (! $settings->api_key || ! $settings->sender_id) {
+        // A shop's own gateway first, else the organization's.
+        $own = $settings->api_key && $settings->sender_id;
+        $gateway = $own
+            ? ['key' => $settings->api_key, 'sender' => $settings->sender_id, 'url' => $settings->api_base_url ?: 'http://bulksmsbd.net/api/smsapi']
+            : OrganizationIntegrations::smsGateway();
+
+        if (! $gateway) {
             SmsLog::create([
                 'shop_id' => $shopId,
                 'recipient_name' => $recipientName,
@@ -135,17 +142,16 @@ class SendSmsService
             }
         }
 
-        $apiUrl = $settings->api_base_url ?: 'http://bulksmsbd.net/api/smsapi';
         $providerResponse = null;
         $status = 'failed';
         $errorMessage = null;
 
         try {
-            $response = Http::asForm()->post($apiUrl, [
-                'api_key' => $settings->api_key,
+            $response = Http::timeout(20)->asForm()->post($gateway['url'], [
+                'api_key' => $gateway['key'],
                 'type' => 'text',
                 'number' => $normalized,
-                'senderid' => $settings->sender_id,
+                'senderid' => $gateway['sender'],
                 'message' => $finalBody,
             ]);
             $text = $response->body();
@@ -155,7 +161,7 @@ class SendSmsService
             if ($response->successful() && ((string) $code === '202' || $code === null)) {
                 $status = 'sent';
             } else {
-                $errorMessage = $providerResponse['error_message'] ?? ('HTTP '.$response->status());
+                $errorMessage = $providerResponse['error_message'] ?? OrganizationIntegrations::describeSmsError($code) ?? ('HTTP '.$response->status());
             }
         } catch (\Throwable $e) {
             $errorMessage = $e->getMessage();
