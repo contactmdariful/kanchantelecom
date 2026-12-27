@@ -49,6 +49,7 @@ class EdgeFunctionController extends Controller
             })(),
             'update-shop-settings' => app(ShopSettingsUpdateService::class)->attempt($callerId, $body),
             'send-sms' => app(SendSmsService::class)->send($callerId, $body),
+            'sms-reminder-cron' => app(\App\Services\Sms\SmsReminderService::class)->run($callerId),
             'activate-shop-admin' => app(ShopAdminActivationService::class)->activate($callerId),
             'create-shop-staff' => app(ShopStaffProvisioningService::class)->create(
                 $callerId,

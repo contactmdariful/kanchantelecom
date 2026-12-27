@@ -67,6 +67,7 @@ class RpcDispatcher
                 'warranty_supplier_for' => app(\App\Services\Warranty\WarrantyService::class)->supplierFor($uid, (string) ($args['_stock_item_id'] ?? '')),
                 'warranty_create_claim' => app(\App\Services\Warranty\WarrantyService::class)->create($uid, (array) ($args['_payload'] ?? [])),
                 'warranty_advance_claim' => app(\App\Services\Warranty\WarrantyService::class)->advance($uid, (array) ($args['_payload'] ?? [])),
+                'ensure_sms_defaults' => app(\App\Services\Sms\SmsDefaults::class)->ensure($uid),
                 'atomic_batch' => app(AtomicBatchService::class)->run($uid, $args['_ops'] ?? []),
                 'complete_pos_sale' => app(CompletePosSaleService::class)->run($uid, $args['_payload'] ?? $args['payload'] ?? $args),
                 'cancel_sale' => app(CancelSaleService::class)->run($uid, $args['_sale_id'] ?? $args['sale_id'] ?? $args['p_sale_id'] ?? null),

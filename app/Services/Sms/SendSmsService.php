@@ -2,6 +2,7 @@
 
 namespace App\Services\Sms;
 
+use App\Models\SmsAutomationRule;
 use App\Models\SmsLog;
 use App\Models\SmsSetting;
 use App\Models\SmsTemplate;
@@ -47,7 +48,9 @@ class SendSmsService
         $relatedId = $body['related_id'] ?? null;
         $force = (bool) ($body['force'] ?? false);
 
-        $settings = SmsSetting::orderBy('created_at', 'asc')->first();
+        // A super admin is not narrowed by the shop scope, so narrow explicitly.
+        $mine = fn ($q) => $shopId ? $q->where('shop_id', $shopId) : $q;
+        $settings = $mine(SmsSetting::query())->orderBy('created_at', 'asc')->first();
 
         if (! $settings || ! $settings->is_enabled) {
             SmsLog::create([
@@ -64,6 +67,13 @@ class SendSmsService
             ]);
 
             return [200, ['ok' => false, 'status' => 'skipped', 'reason' => 'sms_disabled']];
+        }
+
+        // Messages the app sends on its own (not typed by a person) follow the
+        // automation switches.
+        if (! $directBody && in_array($templateType, ['sale_confirmation', 'payment_received'], true)
+            && ! $mine(SmsAutomationRule::query())->where('rule_type', $templateType)->value('is_enabled')) {
+            return [200, ['ok' => false, 'status' => 'skipped', 'reason' => 'rule_disabled']];
         }
 
         if (! $settings->api_key || ! $settings->sender_id) {
@@ -85,7 +95,7 @@ class SendSmsService
 
         $finalBody = $directBody;
         if (! $finalBody && $templateType) {
-            $template = SmsTemplate::where('template_type', $templateType)
+            $template = $mine(SmsTemplate::query())->where('template_type', $templateType)
                 ->where('language', 'en')
                 ->first();
             if (! $template || ! $template->is_enabled) {

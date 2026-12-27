@@ -12,7 +12,8 @@ use Illuminate\Support\Facades\Schema;
  * - an empty text field is '' (never NULL) in a NOT NULL column;
  * - an omitted or null value in a NOT NULL column with a default gets the default;
  * - business dates that were `DEFAULT CURRENT_DATE` (lost in the MySQL port)
- *   are filled with today.
+ *   are filled with today;
+ * - user columns that were `DEFAULT auth.uid()` get the signed-in user.
  */
 class ColumnDefaults
 {
@@ -25,6 +26,9 @@ class ColumnDefaults
         'purchases' => 'date', 'reconciliations' => 'date', 'sales' => 'date',
         'supplier_payments' => 'date', 'transactions' => 'date', 'warranty_claims' => 'claim_date',
     ];
+
+    /** table => column that was DEFAULT auth.uid() in Postgres. */
+    private const CURRENT_USER = ['export_history' => 'user_id', 'audit_logs' => 'user_id'];
 
     private const TEXT_TYPES = ['char', 'varchar', 'tinytext', 'text', 'mediumtext', 'longtext'];
 
@@ -57,6 +61,11 @@ class ColumnDefaults
             } elseif (!$model->exists && $col['default'] !== null) {
                 unset($model[$name]); // let the database default apply
             }
+        }
+
+        $user = self::CURRENT_USER[$table] ?? null;
+        if ($user && !$model->exists && blank($model->getAttributes()[$user] ?? null) && auth()->id()) {
+            $model->setAttribute($user, auth()->id());
         }
 
         $date = self::TODAY[$table] ?? null;
