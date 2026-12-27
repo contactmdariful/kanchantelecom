@@ -163,6 +163,21 @@ class QueryExecutor
         return $this->rowToArray($rows);
     }
 
+    /**
+     * The frontend sends instants as ISO strings with a zone (e.g.
+     * 2026-12-27T18:00:00.000Z = midnight in Dhaka). Stored timestamps are in
+     * the app timezone and MySQL ignores the zone suffix, so convert first;
+     * otherwise a day filter silently misses that day's evening.
+     */
+    protected function toAppTime(mixed $value): mixed
+    {
+        if (! is_string($value) || ! preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/', $value)) {
+            return $value;
+        }
+
+        return \Illuminate\Support\Carbon::parse($value)->setTimezone(config('app.timezone'))->format('Y-m-d H:i:s');
+    }
+
     protected function applyFilters(Builder $query, array $spec): void
     {
         foreach ($spec['filters'] ?? [] as $f) {
@@ -176,7 +191,7 @@ class QueryExecutor
                 continue;
             }
             $op = $f['op'];
-            $val = $f['value'];
+            $val = $this->toAppTime($f['value']);
 
             match ($op) {
                 'eq' => $query->where($col, '=', $val),
