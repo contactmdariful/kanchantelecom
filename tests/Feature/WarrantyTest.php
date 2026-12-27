@@ -71,5 +71,11 @@ class WarrantyTest extends TestCase
 
         $direct = $this->postJson('/api/db/query', ['table' => 'warranty_claims', 'action' => 'insert', 'payload' => ['issue_description' => 'x']])->json();
         $this->assertNotEmpty($direct['error']);
+
+        // Claims from before the workflow get the next free number.
+        $legacy = WarrantyClaim::create(['shop_id' => $shop->id, 'claim_date' => '2026-01-01', 'issue_description' => 'old', 'stock_item_id' => $new->stock_item_id]);
+        (require database_path('migrations/2026_12_28_000000_number_old_warranty_claims.php'))->up();
+        $this->assertSame('WC-0002', $legacy->fresh()->claim_no);
+        $this->assertSame('WC-0001', WarrantyClaim::find($claim['claim_id'])->claim_no);
     }
 }
