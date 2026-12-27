@@ -54,9 +54,14 @@ class StockReconciliationReportService
         $ret = DB::table('stock_items')->where('shop_id', $shopId)->where('status', 'returned')
             ->selectRaw('product_id, COUNT(*) as qty')->groupBy('product_id')->pluck('qty', 'product_id');
 
+        $transfers = [];
+        foreach (StockTransferCounts::net($shopId) as $key => $qty) {
+            $transfers[explode('|', $key, 2)[1]] = $qty;
+        }
+
         $productIds = collect()
             ->merge($recv->keys())->merge($sold->keys())->merge($cur->keys())
-            ->merge($dmg->keys())->merge($ret->keys())
+            ->merge($dmg->keys())->merge($ret->keys())->merge(array_keys($transfers))
             ->unique()->values();
 
         if ($productIds->isEmpty()) {
@@ -87,7 +92,8 @@ class StockReconciliationReportService
             $damagedQty = (int) ($dmg[$pid] ?? 0);
             $returnedQty = (int) ($ret[$pid] ?? 0);
             $currentStock = (int) ($cur[$pid] ?? 0);
-            $expectedStock = $receivedQty - $soldQty - $damagedQty - $returnedQty;
+            $transferQty = $transfers[$pid] ?? 0;
+            $expectedStock = $receivedQty - $soldQty - $damagedQty - $returnedQty + $transferQty;
             $variance = $currentStock - $expectedStock;
 
             $rows[] = [
@@ -101,6 +107,7 @@ class StockReconciliationReportService
                 'sold_qty' => $soldQty,
                 'damaged_qty' => $damagedQty,
                 'returned_qty' => $returnedQty,
+                'transfer_qty' => $transferQty,
                 'current_stock' => $currentStock,
                 'expected_stock' => $expectedStock,
                 'variance' => $variance,

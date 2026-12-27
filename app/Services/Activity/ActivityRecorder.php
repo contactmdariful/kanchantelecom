@@ -73,6 +73,9 @@ class ActivityRecorder
         'warranty_create_claim' => ['warranty', 'Received warranty claim', 'warranty_claims', 'data.claim_id', null],
         'warranty_advance_claim' => ['warranty', 'Updated warranty claim', 'warranty_claims', 'data.claim_id', null],
         'create_installment_plan' => ['due', 'Created instalment plan', 'sales', 'sale_id', null],
+        'send_stock_transfer' => ['stock', 'Sent stock to another shop', 'stock_transfers', 'data.id', null],
+        'receive_stock_transfer' => ['stock', 'Received stock from another shop', 'stock_transfers', 'data.id', null],
+        'cancel_stock_transfer' => ['stock', 'Cancelled stock transfer', 'stock_transfers', 'data.id', null],
         'create_shop_impersonation' => ['auth', 'Opened shop', 'shops', 'shop_id', null],
     ];
 
@@ -162,7 +165,16 @@ class ActivityRecorder
                 }
             }
 
-            $this->write($uid, $row->shop_id ?? ($table === 'shops' ? $id : null), $category, $label, $what, $extra, $amount, $table, is_string($id) ? $id : null);
+            $shop = $row->shop_id ?? ($table === 'shops' ? $id : null);
+            if ($table === 'stock_transfers' && $row) {
+                $sending = $name === 'send_stock_transfer'
+                    || ($name === 'cancel_stock_transfer' && \App\Services\Authz::requestedShop($uid) !== $row->to_shop_id);
+                $shop = $sending ? $row->from_shop_id : $row->to_shop_id;
+                $what = $row->transfer_no.' · '.DB::table('shops')->where('id', $row->from_shop_id)->value('name')
+                    .' → '.DB::table('shops')->where('id', $row->to_shop_id)->value('name').' · '.$row->total_qty.' unit(s)';
+            }
+
+            $this->write($uid, $shop, $category, $label, $what, $extra, $amount, $table, is_string($id) ? $id : null);
         });
     }
 
@@ -322,7 +334,8 @@ class ActivityRecorder
 
         DB::table('activity_logs')->insert([
             'id' => (string) Str::uuid(),
-            'shop_id' => $shopId ?? Authz::currentShopId($uid),
+            // '' means the action belongs to no shop, such as the owner signing in.
+            'shop_id' => $shopId === '' ? null : ($shopId ?? Authz::currentShopId($uid)),
             'user_id' => $uid,
             'category' => $category,
             'summary' => Str::limit($summary, 480),

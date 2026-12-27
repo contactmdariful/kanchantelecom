@@ -83,7 +83,13 @@ class StockUnitLedger
         }
     }
 
-    private static function write(StockItem $unit, string $type, string $refType, string $refId, int $in, int $out, string $op): void
+    /** A ledger row written by a service that knows more than the unit's status. */
+    public static function record(StockItem $unit, string $type, string $refType, string $refId, int $in, int $out, string $note): void
+    {
+        self::write($unit, $type, $refType, $refId, $in, $out, '', $note);
+    }
+
+    private static function write(StockItem $unit, string $type, string $refType, string $refId, int $in, int $out, string $op, ?string $note = null): void
     {
         if (! $unit->shop_id || ! $unit->product_id) {
             return;
@@ -106,7 +112,7 @@ class StockUnitLedger
             'running_balance' => $previous + $in - $out,
             'unit_cost' => $cost,
             'total_cost' => $cost * ($in + $out),
-            'notes' => "auto: stock unit {$op}",
+            'notes' => $note ?? "auto: stock unit {$op}",
             'created_by' => Auth::id(),
         ]);
     }

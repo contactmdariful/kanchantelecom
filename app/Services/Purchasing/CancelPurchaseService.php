@@ -81,7 +81,7 @@ class CancelPurchaseService
 
             if ($blocked > 0) {
                 throw new \RuntimeException(
-                    "Cannot cancel: {$blocked} item(s) from this purchase have already been sold or returned."
+                    "Cannot cancel: {$blocked} item(s) from this purchase have already been sold, returned or moved to another shop."
                 );
             }
 

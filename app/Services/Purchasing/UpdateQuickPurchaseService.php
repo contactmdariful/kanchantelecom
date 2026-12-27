@@ -93,7 +93,7 @@ class UpdateQuickPurchaseService
             $step = 'sold_stock_guard';
             $soldCount = StockItem::withoutShopScope()->where('purchase_id', $purchaseId)->where('status', '<>', 'in_stock')->count();
             if ($soldCount > 0) {
-                abort(422, "Cannot edit: {$soldCount} item(s) from this purchase have already been sold, returned or damaged.");
+                abort(422, "Cannot edit: {$soldCount} item(s) from this purchase have already been sold, returned, damaged or moved to another shop.");
             }
 
             $step = 'expiry_batch_guard';
