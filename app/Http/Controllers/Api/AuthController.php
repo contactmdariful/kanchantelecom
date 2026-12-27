@@ -220,6 +220,9 @@ class AuthController extends Controller
         DB::transaction(function () use ($user, $email, $data) {
             $user->forceFill(['password' => Hash::make($data['password'])])->save();
             Profile::where('user_id', $user->id)->update(['must_change_password' => false, 'password_changed_at' => now()]);
+            // A new shop admin who sets their own password this way is active,
+            // as after the first-login password change.
+            app(\App\Services\Shop\ShopAdminActivationService::class)->activate($user->id);
             DB::table('password_reset_tokens')->where('email', $email)->delete();
             DB::table('personal_access_tokens')->where('tokenable_id', $user->id)->delete();
         });

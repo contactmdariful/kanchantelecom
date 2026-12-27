@@ -123,9 +123,11 @@ class OrganizationIntegrationsTest extends TestCase
         $this->assertCount(1, $sent);
         preg_match('/token=([A-Za-z0-9]+)/', $sent[0][1], $m);
 
+        Profile::where('user_id', $this->admin->id)->update(['status' => 'pending']);
         $this->postJson('/api/auth/reset-password', ['email' => 'a@t.test', 'token' => 'wrong', 'password' => 'newpassword1'])->assertStatus(422);
         $this->postJson('/api/auth/reset-password', ['email' => 'a@t.test', 'token' => $m[1], 'password' => 'newpassword1'])->assertOk();
         $this->assertTrue(Hash::check('newpassword1', $this->admin->fresh()->password));
+        $this->assertSame('active', Profile::where('user_id', $this->admin->id)->value('status'));
         // The link works once.
         $this->postJson('/api/auth/reset-password', ['email' => 'a@t.test', 'token' => $m[1], 'password' => 'newpassword2'])->assertStatus(422);
     }
