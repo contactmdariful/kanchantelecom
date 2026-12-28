@@ -240,6 +240,11 @@ class TableAccess
 
         $shopId = self::shopId();
 
+        // Another shop's admin must not change what the first shop prints.
+        if ($table === 'store_settings' && $shopId !== \App\Services\Shop\BusinessSettingsShop::id()) {
+            return false;
+        }
+
         return $rule === self::M
             ? Authz::isShopMember($uid, $shopId)
             : Authz::hasShopRole($uid, $shopId, $rule);

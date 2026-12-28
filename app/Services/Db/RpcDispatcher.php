@@ -211,6 +211,9 @@ class RpcDispatcher
                     $args['_sort_by'] ?? $args['sort_by'] ?? 'created_at',
                     $args['_sort_dir'] ?? $args['sort_dir'] ?? 'desc',
                 ),
+                // The business settings (name, address, phone) were written for the
+                // shop that was trading first; other shops print their own.
+                'uses_business_settings' => (string) ($args['_shop_id'] ?? '') === (string) \App\Services\Shop\BusinessSettingsShop::id(),
                 'get_shop_settings' => app(\App\Services\Shop\ShopSettingsService::class)->get(
                     $uid,
                     $args['_shop_id'] ?? $args['shop_id'],
