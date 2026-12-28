@@ -61,10 +61,24 @@ done
 echo "Syncing $SRC -> $DEST"
 echo "Protected (never touched): ${PROTECTED[*]}"
 
-# --delete removes stale hashed assets from previous builds, but the
-# --exclude list above means --delete will never remove a protected path
-# even though it doesn't exist in $SRC.
-rsync -a --delete "${EXCLUDE_ARGS[@]}" "$SRC"/ "$DEST"/
+# --delete removes stale files from previous builds, but the --exclude list
+# above means it will never remove a protected path even though it doesn't
+# exist in $SRC. assets/ is handled separately below.
+rsync -a --delete "${EXCLUDE_ARGS[@]}" --exclude "assets" "$SRC"/ "$DEST"/
+
+# Screens left open keep running the previous version (the app never reloads
+# them), so their hashed files must stay available: keep the assets of the last
+# 5 released builds and drop only older ones.
+rsync -a "$SRC"/assets/ "$DEST"/assets/
+KEEP="$(mktemp)"
+{
+  (cd "$SRC/assets" && ls)
+  for c in $(git -C "$REPO_ROOT" log -5 --format=%H -- public/index.html); do
+    git -C "$REPO_ROOT" ls-tree --name-only "$c" public/assets/ | sed 's#^public/assets/##'
+  done
+} | sort -u > "$KEEP"
+(cd "$DEST/assets" && ls | sort | comm -23 - "$KEEP" | xargs -r rm -f --)
+rm -f "$KEEP"
 
 # Hard verification, independent of rsync's own exclude logic: fail loudly
 # if either protected file is somehow gone after the sync, rather than
