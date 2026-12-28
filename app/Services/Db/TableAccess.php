@@ -67,7 +67,8 @@ class TableAccess
         'shop_role_templates' => [self::A, self::A, self::A],
         'shop_settings' => [self::A, self::A, self::X],
         'shop_staff_profiles' => [self::A, self::A, self::A],
-        'sms_automation_rules' => [self::AM, self::AM, self::AM],
+        // Which messages go out costs the owner money, so only the owner changes it.
+        'sms_automation_rules' => [self::S, self::S, self::S],
         'sms_logs' => [self::M, self::AM, self::AM],
         'sms_settings' => [self::AM, self::AM, self::AM],
         'sms_templates' => [self::AM, self::AM, self::AM],

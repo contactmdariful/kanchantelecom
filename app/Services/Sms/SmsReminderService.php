@@ -6,7 +6,6 @@ use App\Models\Due;
 use App\Models\Installment;
 use App\Models\SmsAutomationRule;
 use App\Models\SmsLog;
-use App\Models\SmsSetting;
 use App\Services\Authz;
 use Carbon\Carbon;
 
@@ -17,7 +16,7 @@ use Carbon\Carbon;
  */
 class SmsReminderService
 {
-    public function __construct(private SendSmsService $sms) {}
+    public function __construct(private SmsEvents $events) {}
 
     /** @return array{0:int,1:array} [status, body] */
     public function run(?string $uid): array
@@ -27,7 +26,7 @@ class SmsReminderService
             return [401, ['ok' => false, 'error' => 'unauthorized']];
         }
 
-        if (! SmsSetting::where('shop_id', $shopId)->value('is_enabled')) {
+        if (! $this->events->shopOn($shopId)) {
             return [200, ['ok' => true, 'skipped' => true, 'reason' => 'sms_disabled', 'processed' => 0]];
         }
 
@@ -37,18 +36,14 @@ class SmsReminderService
 
         if ($rule = $rules->get('due_reminder')) {
             $rows = Due::with(['customer', 'sale'])->where('shop_id', $shopId)
-                ->where('remaining_amount', '>', 0)->where('status', '!=', 'paid')->get();
-            foreach ($rows as $d) {
-                if (! $d->customer?->phone || $this->saleIsVoid($d->sale)) {
-                    continue;
-                }
-                if ($this->daysSince($d->created_at) < $rule->trigger_days) {
-                    continue;
-                }
-                $this->remind($uid, $rule, 'due_reminder', $d, $d->sale, [
-                    'due_amount' => $this->money($d->remaining_amount),
-                    'remaining_amount' => $this->money($d->remaining_amount),
-                    'total_amount' => $this->money($d->total_amount),
+                ->where('remaining_amount', '>', 0)->where('status', '!=', 'paid')->get()
+                ->filter(fn ($d) => $d->customer?->phone && ! $this->saleIsVoid($d->sale)
+                    && $this->daysSince($d->created_at) >= $rule->trigger_days);
+
+            // One message per customer with the total, not one per invoice.
+            foreach ($rows->groupBy('customer_id') as $customerId => $dues) {
+                $this->remind($uid, $rule, 'due_reminder', (string) $customerId, $dues->pluck('id')->all(), $dues->first()->customer, [
+                    'due_amount' => $this->events->money($dues->sum(fn ($d) => (float) $d->remaining_amount)),
                 ], $due);
             }
         }
@@ -61,24 +56,16 @@ class SmsReminderService
                 if (! $i->customer?->phone || $this->saleIsVoid($i->sale)) {
                     continue;
                 }
-                // Installments covered so far, from what has been paid off the invoice.
-                $paid = (float) $i->monthly_amount > 0
-                    ? (int) floor(((float) $i->total_amount - (float) $i->remaining_amount) / (float) $i->monthly_amount + 0.0001)
-                    : 0;
-                if ($paid >= (int) $i->installment_count) {
-                    continue;
-                }
-                $next = Carbon::parse($i->start_date)->startOfDay()->addMonths($paid + 1);
+                $next = $this->events->nextInstallmentDate($i);
                 // Within trigger_days before the next date, or already overdue.
                 if (today()->diffInDays($next, false) > $rule->trigger_days) {
                     continue;
                 }
-                $this->remind($uid, $rule, 'installment_reminder', $i, $i->sale, [
-                    'amount' => $this->money($i->monthly_amount),
-                    'monthly_amount' => $this->money($i->monthly_amount),
-                    'due_amount' => $this->money($i->remaining_amount),
-                    'remaining_amount' => $this->money($i->remaining_amount),
-                    'due_date' => $next->format('Y-m-d'),
+                $this->remind($uid, $rule, 'installment_reminder', $i->id, [], $i->customer, [
+                    'amount' => $this->events->money(min((float) $i->monthly_amount, (float) $i->remaining_amount)),
+                    'due_amount' => $this->events->money($i->remaining_amount),
+                    'due_date' => $next->format('d/m/Y'),
+                    'invoice_no' => $i->sale?->business_invoice_no ?: ($i->sale?->invoice_no ?? ''),
                 ], $installment);
             }
         }
@@ -91,28 +78,20 @@ class SmsReminderService
         ]];
     }
 
-    private function remind(string $uid, SmsAutomationRule $rule, string $type, $row, $sale, array $variables, array &$count): void
+    /** $alsoIds: older logs were kept per invoice, so those count as "already reminded" too. */
+    private function remind(string $uid, SmsAutomationRule $rule, string $type, string $id, array $alsoIds, $customer, array $variables, array &$count): void
     {
-        $last = SmsLog::where('related_module', $type)->where('related_id', $row->id)
+        $last = SmsLog::where('related_module', $type)->whereIn('related_id', array_merge([$id], $alsoIds))
             ->where('status', 'sent')->orderByDesc('created_at')->first();
         if ($last && ($rule->repeat_days <= 0 || $this->daysSince($last->created_at) < $rule->repeat_days)) {
             return;
         }
 
         $count['processed']++;
-        [, $result] = $this->sms->send($uid, [
-            'recipient_phone' => $row->customer->phone,
-            'recipient_name' => $row->customer->name,
-            'template_type' => $type,
-            'variables' => $variables + [
-                'customer_name' => $row->customer->name,
-                'invoice_no' => $sale?->business_invoice_no ?: ($sale?->invoice_no ?? ''),
-            ],
-            'related_module' => $type,
-            'related_id' => $row->id,
-            // A repeat the rule allows must get past send-sms's duplicate guard.
-            'force' => (bool) $last,
-        ]);
+        $result = $this->events->send($rule->shop_id, $uid, $type, $customer->phone, $customer->name,
+            $variables + ['customer_name' => $customer->name], $type, $id,
+            // A repeat the rule allows must get past the duplicate guard.
+            (bool) $last);
         if (($result['status'] ?? null) === 'sent') {
             $count['sent']++;
         }
@@ -126,12 +105,5 @@ class SmsReminderService
     private function daysSince($date): int
     {
         return (int) Carbon::parse($date)->setTimezone(config('app.timezone'))->startOfDay()->diffInDays(today());
-    }
-
-    private function money($value): string
-    {
-        $n = (float) $value;
-
-        return number_format($n, $n == floor($n) ? 0 : 2);
     }
 }

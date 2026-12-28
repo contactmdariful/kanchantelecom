@@ -11,27 +11,40 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Creates a shop's missing SMS rows (settings, templates, automation rules).
- * The original database got these from seed migrations; without them the SMS
- * screens have nothing to show or edit. Existing rows are never changed, and
- * everything that sends a message starts switched off.
+ * Existing rows are never changed. The customer-facing texts are in Bangla.
  */
 class SmsDefaults
 {
-    private const TEMPLATES = [
-        'sale_confirmation' => ['Sale Confirmation', 'Dear {customer_name}, you purchased {total_amount} taka. Invoice: {invoice_no}. Paid: {paid_amount}, Due: {due_amount}. Thank you. - %s'],
-        'due_reminder' => ['Due Reminder', 'Dear {customer_name}, your due amount is {due_amount} taka. Please pay soon. Invoice: {invoice_no}. - %s'],
-        'installment_reminder' => ['Installment Reminder', 'Dear {customer_name}, your installment payment of {amount} taka is due on {due_date}. Please pay on time. - %s'],
-        'supplier_payment' => ['Supplier Payment Update', 'Dear {supplier_name}, transaction updated. Total purchase: {total_amount}, Paid: {paid_amount}, Due: {due_amount}. - %s'],
-        'payment_received' => ['Payment Received', 'Dear {customer_name}, we received {paid_amount} taka. Remaining due: {due_amount}. Thank you. - %s'],
+    /** template_type => [title shown in the app, Bangla message] */
+    public const TEMPLATES = [
+        'sale_confirmation' => ['Sale', 'প্রিয় {customer_name}, ইনভয়েস {invoice_no}: মোট {total_amount}৳, জমা {paid_amount}৳, বাকি {due_amount}৳। -{shop_name}'],
+        'sale_return' => ['Product Return', 'প্রিয় {customer_name}, ইনভয়েস {invoice_no} পণ্য ফেরত {return_amount}৳, নগদ দেওয়া {refund_amount}৳, মোট বকেয়া {total_due}৳। -{shop_name}'],
+        'sale_exchange' => ['Product Exchange', 'প্রিয় {customer_name}, ইনভয়েস {invoice_no} পণ্য বদল: ফেরত {return_amount}৳, নতুন {exchange_amount}৳, মোট বকেয়া {total_due}৳। -{shop_name}'],
+        'sale_cancelled' => ['Sale Cancelled', 'প্রিয় {customer_name}, ইনভয়েস {invoice_no} ({total_amount}৳) বাতিল হয়েছে। মোট বকেয়া {total_due}৳। -{shop_name}'],
+        'payment_received' => ['Payment Received', 'প্রিয় {customer_name}, {paid_amount}৳ পেয়েছি। মোট বকেয়া {due_amount}৳। ধন্যবাদ। -{shop_name}'],
+        'due_reminder' => ['Due Reminder', 'প্রিয় {customer_name}, আপনার বকেয়া {due_amount}৳। দ্রুত পরিশোধের অনুরোধ রইল। -{shop_name}'],
+        'installment_reminder' => ['Installment Reminder', 'প্রিয় {customer_name}, কিস্তি {amount}৳ দেওয়ার তারিখ {due_date}। মোট বাকি {due_amount}৳। -{shop_name}'],
+        'supplier_payment' => ['Supplier Payment', 'প্রিয় {supplier_name}, আপনাকে {paid_amount}৳ পরিশোধ করা হলো। বর্তমান বাকি {due_amount}৳। -{shop_name}'],
+        'ledger_deposit' => ['Amanat Deposit', 'প্রিয় {person_name}, আমানত জমা {amount}৳। {balance} -{shop_name}'],
+        'ledger_withdraw' => ['Amanat Returned', 'প্রিয় {person_name}, আমানত ফেরত {amount}৳। {balance} -{shop_name}'],
+        'ledger_expense' => ['Spent from Amanat', 'প্রিয় {person_name}, আমানত থেকে খরচ {amount}৳ ({purpose})। {balance} -{shop_name}'],
+        'ledger_hawlat_given' => ['Hawlat Given', 'প্রিয় {person_name}, হাওলাত নিলেন {amount}৳। {balance} -{shop_name}'],
+        'ledger_hawlat_received' => ['Hawlat Received Back', 'প্রিয় {person_name}, আপনার থেকে {amount}৳ পেয়েছি। {balance} -{shop_name}'],
+        'ledger_adjustment' => ['Balance Adjustment', 'প্রিয় {person_name}, হিসাব সমন্বয় {amount}৳। {balance} -{shop_name}'],
+        'ledger_due_reminder' => ['Hawlat Reminder', 'প্রিয় {person_name}, আপনার হাওলাত {due_amount}৳ বাকি। পরিশোধের অনুরোধ রইল। -{shop_name}'],
     ];
 
-    /** rule_type => [trigger_days, repeat_days] */
-    private const RULES = [
-        'sale_confirmation' => [0, 0],
-        'due_reminder' => [7, 7],
-        'installment_reminder' => [3, 0],
-        'supplier_payment' => [0, 0],
-        'payment_received' => [0, 0],
+    /** rule_type => [trigger_days, repeat_days, switched on for a new shop] */
+    public const RULES = [
+        'sale_confirmation' => [0, 0, false],
+        'sale_return' => [0, 0, false],
+        'sale_cancelled' => [0, 0, false],
+        'payment_received' => [0, 0, false],
+        'due_reminder' => [7, 7, false],
+        'installment_reminder' => [3, 0, false],
+        // These two were sent without any switch before, so they start on.
+        'supplier_payment' => [0, 0, true],
+        'ledger' => [0, 0, true],
     ];
 
     public function ensure(?string $uid): array
@@ -43,13 +56,13 @@ class SmsDefaults
 
         // Locking the shop row keeps two screens opening at once from doubling the rows.
         return DB::transaction(function () use ($shopId) {
-            $shop = Shop::query()->whereKey($shopId)->lockForUpdate()->first();
+            Shop::query()->whereKey($shopId)->lockForUpdate()->first();
 
-            return ['created' => $this->createMissing($shopId, (string) ($shop?->name ?? ''))];
+            return ['created' => $this->createMissing($shopId)];
         });
     }
 
-    public function createMissing(string $shopId, string $name): int
+    public function createMissing(string $shopId): int
     {
         $created = 0;
 
@@ -63,17 +76,17 @@ class SmsDefaults
             if (! in_array($type, $have, true)) {
                 SmsTemplate::create([
                     'shop_id' => $shopId, 'template_type' => $type, 'title' => $title,
-                    'body' => rtrim(sprintf($body, $name), ' -'), 'language' => 'en', 'is_enabled' => true,
+                    'body' => $body, 'language' => 'bn', 'is_enabled' => true,
                 ]);
                 $created++;
             }
         }
 
         $have = SmsAutomationRule::withoutShopScope()->where('shop_id', $shopId)->pluck('rule_type')->all();
-        foreach (self::RULES as $type => [$trigger, $repeat]) {
+        foreach (self::RULES as $type => [$trigger, $repeat, $on]) {
             if (! in_array($type, $have, true)) {
                 SmsAutomationRule::create([
-                    'shop_id' => $shopId, 'rule_type' => $type, 'is_enabled' => false,
+                    'shop_id' => $shopId, 'rule_type' => $type, 'is_enabled' => $on,
                     'trigger_days' => $trigger, 'repeat_days' => $repeat, 'stop_when_paid' => true,
                 ]);
                 $created++;

@@ -2,56 +2,79 @@
 
 namespace App\Services\Sms;
 
-use App\Models\SmsAutomationRule;
 use App\Models\SmsLog;
 use App\Models\SmsSetting;
-use App\Models\SmsTemplate;
 use App\Services\Authz;
 use App\Services\Org\OrganizationIntegrations;
 use Illuminate\Support\Facades\Http;
 
 /**
- * Faithful port of the `send-sms` edge function: resolves the active SMS
- * settings row (oldest by created_at, exactly like the original - this
- * app has one active provider configuration, not a per-shop setting,
- * so no shop_id filter is applied here either, matching current
- * production behavior), resolves message body from a direct body or a
- * named template, normalizes the BD phone number, de-dupes against an
- * already-sent log for the same related_id+type unless force=true, posts
- * to the BulkSMS BD HTTP API, and logs the outcome either way.
+ * Posts a message to the BulkSMS BD HTTP API and logs the outcome. The active
+ * settings row is the shop's oldest one; the BD phone number is normalized and
+ * a message already sent for the same record is not sent twice unless forced.
  */
 class SendSmsService
 {
-    /** @return array{0:int,1:array} [status, body] */
+    /**
+     * A request from the screen.
+     *
+     * @return array{0:int,1:array} [status, body]
+     */
     public function send(?string $callerId, array $body): array
     {
         if (! $callerId) {
             return [401, ['error' => 'Unauthorized']];
         }
-
-        $recipientPhone = $body['recipient_phone'] ?? null;
-        if (! is_string($recipientPhone) || $recipientPhone === '') {
-            return [400, ['ok' => false, 'error' => 'recipient_phone required']];
+        $shopId = Authz::currentShopId($callerId);
+        if (! $shopId) {
+            return [200, ['ok' => false, 'status' => 'skipped', 'reason' => 'no_shop', 'error' => 'Choose a shop first']];
         }
 
-        // sms_logs.shop_id is NOT NULL with a Postgres default of
-        // current_shop_id() in the original schema - the edge function
-        // never sets it explicitly and relies on that server-side
-        // default, so it must be resolved explicitly here instead.
-        $shopId = Authz::currentShopId($callerId);
+        $message = (string) ($body['message_body'] ?? '');
+        $template = $body['template_type'] ?? null;
+        $relatedId = $body['related_id'] ?? null;
 
+        if ($message === '') {
+            // Written from the saved record, so the amounts are always the real ones.
+            if (in_array($template, ['supplier_payment', 'ledger'], true) && $relatedId) {
+                $events = app(SmsEvents::class);
+                $result = $template === 'ledger'
+                    ? $events->ledger($relatedId, $shopId, $callerId, (bool) ($body['force'] ?? false))
+                    : $events->supplierPayment($relatedId, $shopId, $callerId);
+
+                return [200, $result ?? ['ok' => false, 'status' => 'skipped', 'reason' => 'no_phone', 'error' => 'No phone number for this record']];
+            }
+            // Sales and collections now send their own message; an old screen asking again is ignored.
+            if (in_array($template, ['sale_confirmation', 'payment_received'], true)) {
+                return [200, ['ok' => false, 'status' => 'skipped', 'reason' => 'sent_by_server']];
+            }
+
+            return [400, ['ok' => false, 'error' => 'message_body required']];
+        }
+
+        if (! is_string($body['recipient_phone'] ?? null) || $body['recipient_phone'] === '') {
+            return [400, ['ok' => false, 'error' => 'recipient_phone required']];
+        }
+        if (($body['message_type'] ?? null) === 'personal_ledger' && ($body['related_module'] ?? null) === 'personal_ledger'
+            && ! app(SmsEvents::class)->eventOn($shopId, 'ledger')) {
+            return [200, ['ok' => false, 'status' => 'skipped', 'reason' => 'rule_disabled', 'error' => 'SMS is switched off for this']];
+        }
+
+        return [200, $this->deliver($shopId, $callerId, $body)];
+    }
+
+    /** Sends a finished message for a shop and records it. */
+    public function deliver(string $shopId, ?string $callerId, array $body): array
+    {
+        $recipientPhone = (string) $body['recipient_phone'];
         $recipientName = $body['recipient_name'] ?? null;
-        $directBody = $body['message_body'] ?? null;
-        $messageType = $body['message_type'] ?? ($body['template_type'] ?? null);
-        $templateType = $body['template_type'] ?? null;
-        $variables = is_array($body['variables'] ?? null) ? $body['variables'] : [];
+        $finalBody = (string) $body['message_body'];
+        $messageType = $body['message_type'] ?? null;
         $relatedModule = $body['related_module'] ?? null;
         $relatedId = $body['related_id'] ?? null;
         $force = (bool) ($body['force'] ?? false);
 
-        // A super admin is not narrowed by the shop scope, so narrow explicitly.
-        $mine = fn ($q) => $shopId ? $q->where('shop_id', $shopId) : $q;
-        $settings = $mine(SmsSetting::query())->orderBy('created_at', 'asc')->first();
+        $settings = SmsSetting::withoutShopScope()->where('shop_id', $shopId)->orderBy('created_at')->first();
 
         if (! $settings || ! $settings->is_enabled) {
             SmsLog::create([
@@ -59,7 +82,7 @@ class SendSmsService
                 'recipient_name' => $recipientName,
                 'recipient_phone' => $recipientPhone,
                 'message_type' => $messageType,
-                'message_body' => $directBody ?? '(disabled)',
+                'message_body' => $finalBody,
                 'related_module' => $relatedModule,
                 'related_id' => $relatedId,
                 'status' => 'skipped',
@@ -67,14 +90,7 @@ class SendSmsService
                 'sent_by' => $callerId,
             ]);
 
-            return [200, ['ok' => false, 'status' => 'skipped', 'reason' => 'sms_disabled']];
-        }
-
-        // Messages the app sends on its own (not typed by a person) follow the
-        // automation switches.
-        if (! $directBody && in_array($templateType, ['sale_confirmation', 'payment_received'], true)
-            && ! $mine(SmsAutomationRule::query())->where('rule_type', $templateType)->value('is_enabled')) {
-            return [200, ['ok' => false, 'status' => 'skipped', 'reason' => 'rule_disabled']];
+            return ['ok' => false, 'status' => 'skipped', 'reason' => 'sms_disabled', 'error' => 'SMS is switched off for this shop'];
         }
 
         // A shop's own gateway first, else the organization's.
@@ -89,7 +105,7 @@ class SendSmsService
                 'recipient_name' => $recipientName,
                 'recipient_phone' => $recipientPhone,
                 'message_type' => $messageType,
-                'message_body' => $directBody ?? '(missing config)',
+                'message_body' => $finalBody,
                 'related_module' => $relatedModule,
                 'related_id' => $relatedId,
                 'status' => 'failed',
@@ -97,21 +113,7 @@ class SendSmsService
                 'sent_by' => $callerId,
             ]);
 
-            return [200, ['ok' => false, 'status' => 'failed', 'reason' => 'missing_credentials']];
-        }
-
-        $finalBody = $directBody;
-        if (! $finalBody && $templateType) {
-            $template = $mine(SmsTemplate::query())->where('template_type', $templateType)
-                ->where('language', 'en')
-                ->first();
-            if (! $template || ! $template->is_enabled) {
-                return [200, ['ok' => false, 'status' => 'skipped', 'reason' => 'template_disabled']];
-            }
-            $finalBody = $this->renderTemplate($template->body, $variables);
-        }
-        if (! $finalBody) {
-            return [400, ['ok' => false, 'error' => 'message_body or template_type required']];
+            return ['ok' => false, 'status' => 'failed', 'reason' => 'missing_credentials', 'error' => 'SMS account is not set up'];
         }
 
         $normalized = $this->normalizeBdPhone($recipientPhone);
@@ -129,16 +131,16 @@ class SendSmsService
                 'sent_by' => $callerId,
             ]);
 
-            return [200, ['ok' => false, 'status' => 'skipped', 'reason' => 'invalid_phone']];
+            return ['ok' => false, 'status' => 'skipped', 'reason' => 'invalid_phone', 'error' => 'The phone number is not a valid Bangladeshi mobile number'];
         }
 
         if (! $force && $relatedId && $messageType) {
-            $existing = SmsLog::where('related_id', $relatedId)
+            $existing = SmsLog::withoutShopScope()->where('related_id', $relatedId)
                 ->where('message_type', $messageType)
                 ->where('status', 'sent')
                 ->first();
             if ($existing) {
-                return [200, ['ok' => true, 'status' => 'duplicate', 'log_id' => $existing->id]];
+                return ['ok' => true, 'status' => 'duplicate', 'log_id' => $existing->id];
             }
         }
 
@@ -149,7 +151,8 @@ class SendSmsService
         try {
             $response = Http::timeout(20)->asForm()->post($gateway['url'], [
                 'api_key' => $gateway['key'],
-                'type' => 'text',
+                // Bangla must go as unicode.
+                'type' => preg_match('/[^\x00-\x7F]/', $finalBody) ? 'unicode' : 'text',
                 'number' => $normalized,
                 'senderid' => $gateway['sender'],
                 'message' => $finalBody,
@@ -182,16 +185,7 @@ class SendSmsService
             'sent_at' => $status === 'sent' ? now() : null,
         ]);
 
-        return [200, ['ok' => $status === 'sent', 'status' => $status, 'log_id' => $log->id, 'error' => $errorMessage]];
-    }
-
-    private function renderTemplate(string $body, array $vars): string
-    {
-        return (string) preg_replace_callback('/\{(\w+)\}/', function ($m) use ($vars) {
-            $v = $vars[$m[1]] ?? null;
-
-            return $v === null ? '' : (string) $v;
-        }, $body);
+        return ['ok' => $status === 'sent', 'status' => $status, 'log_id' => $log->id, 'error' => $errorMessage];
     }
 
     /** Mirrors normalizeBdPhone() in the edge function exactly. */

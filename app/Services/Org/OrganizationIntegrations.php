@@ -56,7 +56,10 @@ class OrganizationIntegrations
 
         $sms = SmsSetting::withoutShopScope()->orderByDesc('created_at')->get()->keyBy('shop_id');
 
+        $rules = \App\Models\SmsAutomationRule::withoutShopScope()->get(['shop_id', 'rule_type', 'is_enabled'])->groupBy('shop_id');
+
         return [
+            'events' => \App\Services\Sms\SmsEvents::EVENTS,
             'sms' => [
                 'enabled' => (bool) ($s->sms_enabled ?? false),
                 'sender_id' => $s->sms_sender_id ?? '',
@@ -79,6 +82,9 @@ class OrganizationIntegrations
                     'name' => $shop->name,
                     'sms_on' => (bool) $sms->get($shop->id)?->is_enabled,
                     'own_key' => (bool) ($sms->get($shop->id)?->api_key && $sms->get($shop->id)?->sender_id),
+                    'events' => collect(\App\Services\Sms\SmsEvents::EVENTS)->map(fn ($label, $event) => (bool) (
+                        $rules->get($shop->id)?->firstWhere('rule_type', $event)?->is_enabled
+                        ?? SmsDefaults::RULES[$event][2]))->all(),
                 ])->all(),
         ];
     }
@@ -149,8 +155,29 @@ class OrganizationIntegrations
         }
 
         DB::transaction(function () use ($shopId, $on) {
-            app(SmsDefaults::class)->createMissing($shopId, (string) Shop::query()->whereKey($shopId)->lockForUpdate()->value('name'));
+            Shop::query()->whereKey($shopId)->lockForUpdate()->first();
+            app(SmsDefaults::class)->createMissing($shopId);
             SmsSetting::withoutShopScope()->where('shop_id', $shopId)->update(['is_enabled' => $on]);
+        });
+
+        return ['ok' => true];
+    }
+
+    public function setShopSmsEvent(?string $uid, string $shopId, string $event, bool $on): array
+    {
+        $this->ownerOnly($uid);
+        if (! isset(\App\Services\Sms\SmsEvents::EVENTS[$event])) {
+            throw new \RuntimeException('Unknown message type.');
+        }
+        if (! Shop::query()->where('id', $shopId)->where('status', 'active')->exists()) {
+            throw new \RuntimeException('Shop not found.');
+        }
+
+        DB::transaction(function () use ($shopId, $event, $on) {
+            Shop::query()->whereKey($shopId)->lockForUpdate()->first();
+            app(SmsDefaults::class)->createMissing($shopId);
+            \App\Models\SmsAutomationRule::withoutShopScope()->where('shop_id', $shopId)->where('rule_type', $event)
+                ->update(['is_enabled' => $on]);
         });
 
         return ['ok' => true];
@@ -172,8 +199,8 @@ class OrganizationIntegrations
         }
 
         $response = $this->gatewayPost($gateway['url'], [
-            'api_key' => $gateway['key'], 'type' => 'text', 'number' => $digits,
-            'senderid' => $gateway['sender'], 'message' => 'Test SMS from your shop system.',
+            'api_key' => $gateway['key'], 'type' => 'unicode', 'number' => $digits,
+            'senderid' => $gateway['sender'], 'message' => 'টেস্ট এসএমএস: আপনার শপ সিস্টেম থেকে বাংলা মেসেজ যাচ্ছে।',
         ]);
         $code = $response->json('response_code') ?? $response->json('code');
         if (! $response->successful() || (string) $code !== '202') {

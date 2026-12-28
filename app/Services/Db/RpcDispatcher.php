@@ -91,6 +91,9 @@ class RpcDispatcher
                 'warranty_supplier_for' => app(\App\Services\Warranty\WarrantyService::class)->supplierFor($uid, (string) ($args['_stock_item_id'] ?? '')),
                 'warranty_create_claim' => app(\App\Services\Warranty\WarrantyService::class)->create($uid, (array) ($args['_payload'] ?? [])),
                 'warranty_advance_claim' => app(\App\Services\Warranty\WarrantyService::class)->advance($uid, (array) ($args['_payload'] ?? [])),
+                'org_set_shop_sms_event' => app(\App\Services\Org\OrganizationIntegrations::class)->setShopSmsEvent($uid, (string) ($args['_shop'] ?? ''), (string) ($args['_event'] ?? ''), (bool) ($args['_on'] ?? false)),
+                'sms_status' => app(\App\Services\Sms\SmsEvents::class)->status($uid),
+                'sms_compose' => app(\App\Services\Sms\SmsEvents::class)->compose($uid, (string) ($args['_kind'] ?? ''), (string) ($args['_id'] ?? '')),
                 'ensure_sms_defaults' => app(\App\Services\Sms\SmsDefaults::class)->ensure($uid),
                 'atomic_batch' => app(AtomicBatchService::class)->run($uid, $args['_ops'] ?? []),
                 'complete_pos_sale' => app(CompletePosSaleService::class)->run($uid, $args['_payload'] ?? $args['payload'] ?? $args),
@@ -578,6 +581,9 @@ class RpcDispatcher
 
                 default => throw new NotImplementedRpcException($name),
             };
+
+            // Customer messages for sales, returns and collections. Never fails the action.
+            rescue(fn () => app(\App\Services\Sms\SmsEvents::class)->afterRpc($uid, $name, $args, $result));
 
             return ['data' => $result, 'error' => null];
         } catch (NotImplementedRpcException $e) {
