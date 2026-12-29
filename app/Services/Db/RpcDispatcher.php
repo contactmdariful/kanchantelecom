@@ -95,6 +95,7 @@ class RpcDispatcher
                 'service_update' => app(\App\Services\Service\ServiceJobService::class)->update($uid, (array) ($args['_payload'] ?? [])),
                 'service_set_status' => app(\App\Services\Service\ServiceJobService::class)->setStatus($uid, (array) ($args['_payload'] ?? [])),
                 'service_add_note' => app(\App\Services\Service\ServiceJobService::class)->addNote($uid, (array) ($args['_payload'] ?? [])),
+                'service_log_call' => app(\App\Services\Service\ServiceJobService::class)->logCall($uid, (array) ($args['_payload'] ?? [])),
                 'service_assign' => app(\App\Services\Service\ServiceJobService::class)->assign($uid, (array) ($args['_payload'] ?? [])),
                 'service_set_price' => app(\App\Services\Service\ServiceJobService::class)->setPrice($uid, (array) ($args['_payload'] ?? [])),
                 'service_search_parts' => app(\App\Services\Service\ServiceJobService::class)->searchParts($uid, (string) ($args['_search'] ?? '')),

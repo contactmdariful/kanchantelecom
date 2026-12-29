@@ -189,6 +189,33 @@ class ServiceModuleTest extends TestCase
         $this->assertSame(0, Due::withoutShopScope()->where('sale_id', $sale->id)->count());
     }
 
+    public function test_calls_and_the_waiting_time_follow_the_job(): void
+    {
+        $job = $this->job();
+        $row = fn () => DB::table('service_jobs')->where('id', $job)->first();
+        $this->assertNotNull($row()->status_since);
+        $this->mark($job, 'ready');
+        $ready = $row()->ready_at;
+        $this->assertNotNull($ready);
+
+        $this->ok('service_log_call', ['_payload' => ['job_id' => $job, 'result' => 'no_answer']]);
+        $this->assertNull($row()->informed_at);
+        $this->refused('service_log_call', ['_payload' => ['job_id' => $job, 'result' => 'coming']], 'day the customer');
+        $this->refused('service_log_call', ['_payload' => ['job_id' => $job, 'result' => 'coming', 'coming_on' => '2000-01-01']], 'past');
+        $day = now('Asia/Dhaka')->addDay()->toDateString();
+        $this->ok('service_log_call', ['_payload' => ['job_id' => $job, 'result' => 'coming', 'coming_on' => $day]], $this->tech);
+        $this->assertSame($day, $row()->pickup_on);
+        $this->assertNotNull($row()->informed_at);
+        $this->assertSame($day, $this->ok('service_get', ['_job_id' => $job])['job']['pickup_on']);
+
+        $this->mark($job, 'not_repaired', 'No spare');
+        $this->assertSame($ready, $row()->ready_at);
+        $this->mark($job, 'repairing');
+        $this->assertNull($row()->ready_at);
+        $this->assertNull($row()->pickup_on);
+        $this->assertNull($row()->informed_at);
+    }
+
     public function test_hold_needs_a_reason_and_price_change_needs_the_customers_yes(): void
     {
         $job = $this->job();

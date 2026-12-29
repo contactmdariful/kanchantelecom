@@ -198,6 +198,8 @@ class ServiceJobService
             'sale_id' => $j->sale_id, 'invoice_no' => $j->business_invoice_no ?: $j->sale_invoice_no,
             'sale_cancelled' => $j->sale_status === 'cancelled',
             'due' => $j->sale_id && $j->sale_status !== 'cancelled' ? (float) $j->sale_due : 0.0,
+            'status_since' => $j->status_since ?: $j->created_at, 'ready_at' => $j->ready_at,
+            'informed_at' => $j->informed_at, 'pickup_on' => $j->pickup_on,
         ];
     }
 
@@ -338,7 +340,7 @@ class ServiceJobService
                 'shelf' => $this->text($in, 'shelf', 40) ?: null,
                 'price' => $price, 'promised_at' => $promised, 'status' => 'received',
                 'technician_id' => $technician, 'client_key' => $key, 'received_by' => $uid,
-                'created_at' => $now, 'updated_at' => $now,
+                'created_at' => $now, 'updated_at' => $now, 'status_since' => $now,
             ]);
             $this->event($shopId, $id, $uid, 'created', 'received', null, $price);
 
@@ -423,6 +425,16 @@ class ServiceJobService
                 return ['job_id' => $job->id, 'status' => $status, 'unchanged' => true];
             }
             $change = ['status' => $status, 'status_note' => $note ?: null, 'updated_at' => $this->now()];
+            if ($job->status !== $status) {
+                $change['status_since'] = $this->now();
+                // Ready <-> not repaired keeps the waiting time; going back to work starts it again.
+                $waiting = ['ready', 'not_repaired'];
+                if (! in_array($status, $waiting, true)) {
+                    $change += ['ready_at' => null, 'informed_at' => null, 'pickup_on' => null];
+                } elseif (! in_array($job->status, $waiting, true)) {
+                    $change['ready_at'] = $this->now();
+                }
+            }
             // Whoever starts working on an unassigned job takes it.
             if (! $job->technician_id && in_array($status, ['checking', 'repairing'], true)
                 && Authz::hasShopRole($uid, $shopId, ['technician']) && ! Authz::isSuperAdmin($uid)) {
@@ -447,6 +459,45 @@ class ServiceJobService
         $this->event($shopId, $job->id, $uid, 'note', null, $note);
 
         return ['job_id' => $job->id];
+    }
+
+    /**
+     * A call to the customer. result: coming (with the day), informed, no_answer.
+     * Only a call that reached them counts as informed.
+     */
+    public function logCall(?string $uid, array $in): array
+    {
+        [$shopId] = $this->enter($uid);
+        $this->needRepair($uid, $shopId);
+        $result = (string) ($in['result'] ?? '');
+        $said = ['coming' => 'Customer will come', 'informed' => 'Customer informed', 'no_answer' => 'No answer'];
+        if (! isset($said[$result])) {
+            throw new \RuntimeException('Choose how the call went.');
+        }
+        $note = $this->text($in, 'note', 2000);
+        $on = null;
+        if ($result === 'coming') {
+            $on = (string) ($in['coming_on'] ?? '');
+            if (! preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $on, $m) || ! checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
+                throw new \RuntimeException('Choose the day the customer will come.');
+            }
+            if ($on < BdDate::today()) {
+                throw new \RuntimeException('The day cannot be in the past.');
+            }
+        }
+
+        return $this->onOpenJob($shopId, (string) ($in['job_id'] ?? ''), function ($job) use ($shopId, $uid, $result, $said, $note, $on) {
+            $change = ['updated_at' => $this->now()];
+            if ($result !== 'no_answer') {
+                $change['informed_at'] = $this->now();
+                $change['pickup_on'] = $on;
+            }
+            DB::table('service_jobs')->where('id', $job->id)->update($change);
+            $line = $said[$result].($on ? ' on '.Carbon::parse($on)->format('d/m/Y') : '');
+            $this->event($shopId, $job->id, $uid, 'call', null, trim($line."\n".$note));
+
+            return ['job_id' => $job->id];
+        });
     }
 
     public function assign(?string $uid, array $in): array

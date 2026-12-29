@@ -74,6 +74,7 @@ class ActivityRecorder
         'service_update' => ['service', 'Edited a service job', 'service_jobs', 'job_id', null],
         'service_set_status' => ['service', 'Changed service job status', 'service_jobs', 'job_id', null],
         'service_set_price' => ['service', 'Changed service price', 'service_jobs', 'job_id', 'price'],
+        'service_log_call' => ['service', 'Logged a call to a service customer', 'service_jobs', 'job_id', null],
         'service_add_part' => ['service', 'Added a part to a service job', 'service_jobs', 'job_id', null],
         'service_remove_part' => ['service', 'Removed a part from a service job', 'service_jobs', 'job_id', null],
         'service_add_advance' => ['service', 'Took service advance', 'service_jobs', 'job_id', 'amount'],
