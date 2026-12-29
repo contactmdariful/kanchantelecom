@@ -12,6 +12,8 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
+        // A technician login is confined to servicing, on every API route.
+        $middleware->appendToGroup('api', \App\Http\Middleware\RestrictTechnician::class);
         // The data API must store what the form sent: an empty text box is '',
         // not NULL (PostgREST behaved this way).
         $middleware->convertEmptyStringsToNull(except: [

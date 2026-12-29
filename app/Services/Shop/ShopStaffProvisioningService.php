@@ -23,7 +23,7 @@ use Illuminate\Support\Facades\Hash;
  */
 class ShopStaffProvisioningService
 {
-    private const SHOP_ROLES = ['shop_admin', 'manager', 'cashier', 'sales_staff', 'inventory_staff', 'accountant'];
+    private const SHOP_ROLES = ['shop_admin', 'manager', 'cashier', 'sales_staff', 'inventory_staff', 'accountant', 'technician'];
 
     /** @return array{0:int,1:array} [status, body] */
     public function create(?string $callerId, string $shopId, array $u): array

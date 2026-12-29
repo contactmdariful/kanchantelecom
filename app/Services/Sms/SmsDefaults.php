@@ -39,6 +39,9 @@ class SmsDefaults
         'supplier_advance_statement' => ['Supplier advance (they owe you)', 'প্রিয় {supplier_name}, আপনার কাছে {shop_name}-এর {due_amount} টাকা অগ্রিম জমা আছে।'],
         'warranty_received' => ['Warranty: product received', 'প্রিয় {customer_name}, {shop_name} আপনার {product_name} ওয়ারেন্টি সার্ভিসের জন্য জমা নিয়েছে। ক্লেইম নং {claim_no}।'],
         'warranty_ready' => ['Warranty: ready to collect', 'প্রিয় {customer_name}, আপনার {product_name} ({claim_no}) সার্ভিস থেকে এসেছে। {shop_name} থেকে নিয়ে যান। {charge}'],
+        'service_received' => ['Servicing: phone received', 'প্রিয় {customer_name}, {shop_name} আপনার {device} সার্ভিসিংয়ের জন্য জমা নিয়েছে। জব নং {job_no}, বিল {price} টাকা। ডেলিভারি: {delivery_time}।'],
+        'service_ready' => ['Servicing: ready to collect', 'প্রিয় {customer_name}, আপনার {device} ({job_no}) ঠিক হয়েছে। {shop_name} থেকে নিয়ে যান।'],
+        'service_not_repaired' => ['Servicing: could not repair', 'প্রিয় {customer_name}, আপনার {device} ({job_no}) মেরামত করা যায়নি। অনুগ্রহ করে {shop_name} থেকে ফোনটি নিয়ে যান।'],
     ];
 
     /** rule_type => [trigger_days, repeat_days, switched on for a new shop] */
@@ -50,6 +53,7 @@ class SmsDefaults
         'due_reminder' => [7, 7, false],
         'installment_reminder' => [3, 0, false],
         'warranty' => [0, 0, false],
+        'service' => [0, 0, false],
         'purchase' => [0, 0, false],
         'purchase_return' => [0, 0, false],
         // These two were sent without any switch before, so they start on.

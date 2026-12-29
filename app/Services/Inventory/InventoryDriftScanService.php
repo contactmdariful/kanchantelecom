@@ -145,6 +145,7 @@ class InventoryDriftScanService
         $curMap = $cur->keyBy(fn ($r) => $key($r->shop_id, $r->product_id));
 
         $transfers = StockTransferCounts::net($shopId);
+        $inService = \App\Services\Service\ServicePartCounts::used($shopId);
         $allKeys = collect()->merge($recvMap->keys())->merge($soldMap->keys())->merge($curMap->keys())->unique();
 
         $out = [];
@@ -158,7 +159,7 @@ class InventoryDriftScanService
             $soldQty = (int) ($s->qty ?? 0);
             $damagedQty = (int) ($c->damaged ?? 0);
             $returnedQty = (int) ($c->returned ?? 0);
-            $expectedOnHand = $receivedQty - $soldQty - $damagedQty - $returnedQty + ($transfers[$k] ?? 0);
+            $expectedOnHand = $receivedQty - $soldQty - $damagedQty - $returnedQty + ($transfers[$k] ?? 0) - ($inService[$k] ?? 0);
             $actualOnHand = (int) ($c->in_stock ?? 0);
 
             $out[] = [
@@ -216,7 +217,8 @@ class InventoryDriftScanService
             $damaged = (int) ($stockCounts->damaged ?? 0);
             $returned = (int) ($stockCounts->returned ?? 0);
             $expected = $recvQty - $soldQty - $damaged - $returned
-                + (StockTransferCounts::net($alert->shop_id)[$alert->shop_id.'|'.$alert->product_id] ?? 0);
+                + (StockTransferCounts::net($alert->shop_id)[$alert->shop_id.'|'.$alert->product_id] ?? 0)
+                - (\App\Services\Service\ServicePartCounts::used($alert->shop_id)[$alert->shop_id.'|'.$alert->product_id] ?? 0);
 
             if (($inStock - $expected) === 0) {
                 InventoryDriftAlert::withoutShopScope()->where('id', $alert->id)->update([

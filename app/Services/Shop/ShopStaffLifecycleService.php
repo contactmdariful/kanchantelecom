@@ -19,7 +19,7 @@ use Illuminate\Support\Facades\Hash;
  */
 class ShopStaffLifecycleService
 {
-    private const SHOP_ROLES = ['shop_admin', 'manager', 'cashier', 'sales_staff', 'inventory_staff', 'accountant'];
+    private const SHOP_ROLES = ['shop_admin', 'manager', 'cashier', 'sales_staff', 'inventory_staff', 'accountant', 'technician'];
     private const DESTRUCTIVE = ['suspend', 'terminate', 'reset_password', 'update_role'];
 
     /** @return array{0:int,1:array} [status, body] */

@@ -38,6 +38,7 @@ class SmsEvents
         'sale_cancelled' => 'Cancelled sale',
         'payment_received' => 'Due / installment payment received',
         'warranty' => 'Warranty: received and ready',
+        'service' => 'Servicing: received and ready',
         'purchase' => 'Purchase (to supplier)',
         'purchase_return' => 'Purchase return (to supplier)',
         'supplier_payment' => 'Payment to supplier',
@@ -67,6 +68,10 @@ class SmsEvents
             'warranty_create_claim' => isset($r['claim_id']) ? fn () => $this->warranty($r['claim_id'], 'warranty_received', $uid) : null,
             'warranty_advance_claim' => isset($r['claim_id']) && ($r['status'] ?? '') === 'received_from_service'
                 ? fn () => $this->warranty($r['claim_id'], 'warranty_ready', $uid) : null,
+            'service_create' => isset($r['job_id']) && empty($r['duplicate'])
+                ? fn () => $this->servicing($r['job_id'], 'service_received', $uid) : null,
+            'service_set_status' => ! empty($r['changed']) && in_array($r['status'] ?? '', ['ready', 'not_repaired'], true)
+                ? fn () => $this->servicing($r['job_id'], $r['status'] === 'ready' ? 'service_ready' : 'service_not_repaired', $uid) : null,
             default => null,
         };
 
@@ -193,6 +198,23 @@ class SmsEvents
             'charge' => $charge > 0 ? 'সার্ভিস চার্জ '.$this->money($charge).' টাকা।' : '',
         // Received and ready are two different messages about one claim.
         ], 'warranty', $claim->id, true);
+    }
+
+    public function servicing(string $jobId, string $template, ?string $uid): ?array
+    {
+        $job = DB::table('service_jobs')->where('id', $jobId)->first();
+        if (! $job?->customer_phone) {
+            return null;
+        }
+
+        return $this->send($job->shop_id, $uid, $template, $job->customer_phone, $job->customer_name, [
+            'customer_name' => $job->customer_name,
+            'device' => $job->device,
+            'job_no' => $job->job_no,
+            'price' => $this->money((float) $job->price),
+            'delivery_time' => $job->promised_at ? Carbon::parse($job->promised_at)->format('d/m/Y h:i A') : 'পরে জানানো হবে',
+        // Received and ready are two different messages about one job.
+        ], 'service', $job->id, true);
     }
 
     public function supplierPayment(string $paymentId, string $shopId, ?string $uid): ?array
@@ -370,6 +392,7 @@ class SmsEvents
         $event = match (true) {
             str_starts_with($template, 'ledger_') => 'ledger',
             str_starts_with($template, 'warranty_') => 'warranty',
+            str_starts_with($template, 'service_') => 'service',
             $template === 'sale_exchange' => 'sale_return',
             $template === 'supplier_purchase' => 'purchase',
             $template === 'supplier_return' => 'purchase_return',

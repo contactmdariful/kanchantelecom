@@ -59,6 +59,11 @@ class StockReconciliationReportService
             $transfers[explode('|', $key, 2)[1]] = $qty;
         }
 
+        $inService = [];
+        foreach (\App\Services\Service\ServicePartCounts::used($shopId) as $key => $qty) {
+            $inService[explode('|', $key, 2)[1]] = $qty;
+        }
+
         $productIds = collect()
             ->merge($recv->keys())->merge($sold->keys())->merge($cur->keys())
             ->merge($dmg->keys())->merge($ret->keys())->merge(array_keys($transfers))
@@ -93,7 +98,7 @@ class StockReconciliationReportService
             $returnedQty = (int) ($ret[$pid] ?? 0);
             $currentStock = (int) ($cur[$pid] ?? 0);
             $transferQty = $transfers[$pid] ?? 0;
-            $expectedStock = $receivedQty - $soldQty - $damagedQty - $returnedQty + $transferQty;
+            $expectedStock = $receivedQty - $soldQty - $damagedQty - $returnedQty + $transferQty - ($inService[$pid] ?? 0);
             $variance = $currentStock - $expectedStock;
 
             $rows[] = [

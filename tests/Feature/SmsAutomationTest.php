@@ -34,8 +34,8 @@ class SmsAutomationTest extends TestCase
         $this->postJson('/api/db/rpc/ensure_sms_defaults', ['args' => []])->assertOk();
 
         $this->assertSame(1, SmsSetting::withoutShopScope()->count());
-        $this->assertSame(22, SmsTemplate::withoutShopScope()->where('language', 'bn')->count());
-        $this->assertSame(11, SmsAutomationRule::withoutShopScope()->count());
+        $this->assertSame(25, SmsTemplate::withoutShopScope()->where('language', 'bn')->count());
+        $this->assertSame(12, SmsAutomationRule::withoutShopScope()->count());
         $this->assertFalse((bool) SmsSetting::withoutShopScope()->first()->is_enabled);
         // Only the two kinds that were already being sent start switched on.
         $this->assertSame(['ledger', 'supplier_payment'], SmsAutomationRule::withoutShopScope()->where('is_enabled', true)->orderBy('rule_type')->pluck('rule_type')->all());
@@ -237,7 +237,7 @@ class SmsAutomationTest extends TestCase
 
         $this->assertStringContainsString('বকেয়া', DB::table('sms_templates')->where('template_type', 'due_reminder')->value('body'));
         $this->assertSame('My own words {paid_amount}', DB::table('sms_templates')->where('template_type', 'payment_received')->value('body'));
-        $this->assertSame(22, DB::table('sms_templates')->count());
+        $this->assertSame(25, DB::table('sms_templates')->count());
     }
 
     private function owner(): User
@@ -332,7 +332,7 @@ class SmsAutomationTest extends TestCase
 
         $this->owner();
         $this->rpc('org_save_shop_sms', ['_shop' => $this->shop->id, '_payload' => ['sms_name' => 'কাঞ্চন টেলিকম', 'due_reminder' => ['trigger_days' => 0, 'repeat_days' => 3]]]);
-        $this->assertCount(22, $this->rpc('org_sms_templates', ['_shop' => $this->shop->id]));
+        $this->assertCount(25, $this->rpc('org_sms_templates', ['_shop' => $this->shop->id]));
         $this->rpc('org_save_sms_template', ['_shop' => $this->shop->id, '_type' => 'due_reminder', '_body' => '{shop_name}: {customer_name}, {due_amount} টাকা দিন।', '_enabled' => true]);
         $this->rpc('org_set_shop_sms_event', ['_shop' => $this->shop->id, '_event' => 'due_reminder', '_on' => true]);
         $this->assertSame(1, $this->rpc('org_run_sms_reminders', ['_shop' => $this->shop->id])['sent']);
