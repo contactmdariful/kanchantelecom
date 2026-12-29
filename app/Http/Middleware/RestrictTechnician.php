@@ -52,7 +52,7 @@ class RestrictTechnician
         if ($request->is('api/db/rpc/*')) {
             $name = (string) $request->segment(4);
 
-            return str_starts_with($name, 'service_') || in_array($name, ['set_active_shop', 'log_access_denial'], true);
+            return str_starts_with($name, 'service_') || in_array($name, ['set_active_shop', 'log_access_denial', 'get_shop_settings', 'uses_business_settings'], true);
         }
 
         if ($request->is('api/db/query')) {
