@@ -24,6 +24,7 @@ class SmsSetting extends Model
         "sender_id",
         "default_country_code",
         "low_balance_threshold",
+        "display_name",
         "updated_at",
         "created_at"
     ];

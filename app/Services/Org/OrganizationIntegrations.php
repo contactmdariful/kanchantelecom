@@ -3,9 +3,13 @@
 namespace App\Services\Org;
 
 use App\Models\Shop;
+use App\Models\SmsAutomationRule;
 use App\Models\SmsSetting;
+use App\Models\SmsTemplate;
 use App\Services\Authz;
 use App\Services\Sms\SmsDefaults;
+use App\Services\Sms\SmsEvents;
+use App\Services\Sms\SmsReminderService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -14,8 +18,7 @@ use Illuminate\Support\Facades\Http;
 /**
  * The owner's SMS (BulkSMSBD) and email (SMTP) setup, used by every shop.
  * Secrets go in and never come back out: screens only learn whether one is
- * saved. A shop sends SMS only while its own switch is on, and a shop with
- * its own API key and sender ID keeps using those.
+ * saved. A shop sends SMS only while its own switch is on.
  */
 class OrganizationIntegrations
 {
@@ -37,7 +40,21 @@ class OrganizationIntegrations
         return $code === null ? null : (self::SMS_CODES[(string) $code] ?? null);
     }
 
-    /** Gateway for shops without their own key. @return array{key:string,sender:string,url:string}|null */
+    /**
+     * The account a shop's messages go through: the owner's. A key once typed
+     * inside a shop is only a fallback while the owner's account is not set up.
+     *
+     * @return array{key:string,sender:string,url:string}|null
+     */
+    public static function gatewayFor(?SmsSetting $shop): ?array
+    {
+        return self::smsGateway()
+            ?? ($shop?->api_key && $shop->sender_id
+                ? ['key' => $shop->api_key, 'sender' => $shop->sender_id, 'url' => $shop->api_base_url ?: self::SMS_URL]
+                : null);
+    }
+
+    /** @return array{key:string,sender:string,url:string}|null */
     public static function smsGateway(): ?array
     {
         $s = OrganizationMailer::settings();
@@ -56,10 +73,10 @@ class OrganizationIntegrations
 
         $sms = SmsSetting::withoutShopScope()->orderByDesc('created_at')->get()->keyBy('shop_id');
 
-        $rules = \App\Models\SmsAutomationRule::withoutShopScope()->get(['shop_id', 'rule_type', 'is_enabled'])->groupBy('shop_id');
+        $rules = SmsAutomationRule::withoutShopScope()->get(['shop_id', 'rule_type', 'is_enabled', 'trigger_days', 'repeat_days'])->groupBy('shop_id');
 
         return [
-            'events' => \App\Services\Sms\SmsEvents::EVENTS,
+            'events' => SmsEvents::EVENTS,
             'sms' => [
                 'enabled' => (bool) ($s->sms_enabled ?? false),
                 'sender_id' => $s->sms_sender_id ?? '',
@@ -81,10 +98,19 @@ class OrganizationIntegrations
                     'id' => $shop->id,
                     'name' => $shop->name,
                     'sms_on' => (bool) $sms->get($shop->id)?->is_enabled,
-                    'own_key' => (bool) ($sms->get($shop->id)?->api_key && $sms->get($shop->id)?->sender_id),
-                    'events' => collect(\App\Services\Sms\SmsEvents::EVENTS)->map(fn ($label, $event) => (bool) (
+                    'sms_name' => (string) $sms->get($shop->id)?->display_name,
+                    'sms_name_default' => app(SmsEvents::class)->shopName($shop->id),
+                    'events' => collect(SmsEvents::EVENTS)->map(fn ($label, $event) => (bool) (
                         $rules->get($shop->id)?->firstWhere('rule_type', $event)?->is_enabled
                         ?? SmsDefaults::RULES[$event][2]))->all(),
+                    'reminders' => collect(['due_reminder', 'installment_reminder'])->mapWithKeys(function ($type) use ($rules, $shop) {
+                        $rule = $rules->get($shop->id)?->firstWhere('rule_type', $type);
+
+                        return [$type => [
+                            'trigger_days' => (int) ($rule->trigger_days ?? SmsDefaults::RULES[$type][0]),
+                            'repeat_days' => (int) ($rule->repeat_days ?? SmsDefaults::RULES[$type][1]),
+                        ]];
+                    })->all(),
                 ])->all(),
         ];
     }
@@ -166,7 +192,7 @@ class OrganizationIntegrations
     public function setShopSmsEvent(?string $uid, string $shopId, string $event, bool $on): array
     {
         $this->ownerOnly($uid);
-        if (! isset(\App\Services\Sms\SmsEvents::EVENTS[$event])) {
+        if (! isset(SmsEvents::EVENTS[$event])) {
             throw new \RuntimeException('Unknown message type.');
         }
         if (! Shop::query()->where('id', $shopId)->where('status', 'active')->exists()) {
@@ -176,11 +202,88 @@ class OrganizationIntegrations
         DB::transaction(function () use ($shopId, $event, $on) {
             Shop::query()->whereKey($shopId)->lockForUpdate()->first();
             app(SmsDefaults::class)->createMissing($shopId);
-            \App\Models\SmsAutomationRule::withoutShopScope()->where('shop_id', $shopId)->where('rule_type', $event)
+            SmsAutomationRule::withoutShopScope()->where('shop_id', $shopId)->where('rule_type', $event)
                 ->update(['is_enabled' => $on]);
         });
 
         return ['ok' => true];
+    }
+
+    /** The shop name used in messages, and how reminders are timed. */
+    public function saveShopSms(?string $uid, string $shopId, array $in): array
+    {
+        $this->shopForOwner($uid, $shopId);
+
+        DB::transaction(function () use ($shopId, $in) {
+            Shop::query()->whereKey($shopId)->lockForUpdate()->first();
+            app(SmsDefaults::class)->createMissing($shopId);
+            if (array_key_exists('sms_name', $in)) {
+                SmsSetting::withoutShopScope()->where('shop_id', $shopId)
+                    ->update(['display_name' => mb_substr(trim((string) $in['sms_name']), 0, 60) ?: null]);
+            }
+            foreach (['due_reminder', 'installment_reminder'] as $type) {
+                if (! isset($in[$type])) {
+                    continue;
+                }
+                $days = fn (string $k) => max(0, min(365, (int) ($in[$type][$k] ?? 0)));
+                SmsAutomationRule::withoutShopScope()->where('shop_id', $shopId)->where('rule_type', $type)
+                    ->update(['trigger_days' => $days('trigger_days'), 'repeat_days' => $days('repeat_days')]);
+            }
+        });
+
+        return ['ok' => true];
+    }
+
+    /** Every message text of a shop, with the standard wording beside it. */
+    public function templates(?string $uid, string $shopId): array
+    {
+        $this->shopForOwner($uid, $shopId);
+        $rows = SmsTemplate::withoutShopScope()->where('shop_id', $shopId)->orderBy('updated_at')->get()->keyBy('template_type');
+
+        return collect(SmsDefaults::TEMPLATES)->map(function (array $default, string $type) use ($rows) {
+            preg_match_all('/\{(\w+)\}/', $default[1], $vars);
+
+            return [
+                'type' => $type,
+                'title' => $default[0],
+                'body' => $rows->get($type)->body ?? $default[1],
+                'default_body' => $default[1],
+                'variables' => array_values(array_unique($vars[1])),
+                'enabled' => (bool) ($rows->get($type)->is_enabled ?? true),
+            ];
+        })->values()->all();
+    }
+
+    public function saveTemplate(?string $uid, string $shopId, string $type, string $body, bool $enabled, bool $allShops): array
+    {
+        $this->shopForOwner($uid, $shopId);
+        $body = trim($body);
+        if (! isset(SmsDefaults::TEMPLATES[$type])) {
+            throw new \RuntimeException('Unknown message type.');
+        }
+        if ($body === '' || mb_strlen($body) > 500) {
+            throw new \RuntimeException('Write a message of up to 500 characters.');
+        }
+
+        $shops = $allShops ? Shop::query()->where('status', 'active')->pluck('id')->all() : [$shopId];
+        DB::transaction(function () use ($shops, $type, $body, $enabled) {
+            foreach ($shops as $id) {
+                Shop::query()->whereKey($id)->lockForUpdate()->first();
+                app(SmsDefaults::class)->createMissing($id);
+                SmsTemplate::withoutShopScope()->where('shop_id', $id)->where('template_type', $type)
+                    ->update(['body' => $body, 'is_enabled' => $enabled, 'updated_at' => now()]);
+            }
+        });
+
+        return ['ok' => true, 'shops' => count($shops)];
+    }
+
+    /** Sends the due and installment reminders a shop's switches ask for. */
+    public function runReminders(?string $uid, string $shopId): array
+    {
+        $this->shopForOwner($uid, $shopId);
+
+        return app(SmsReminderService::class)->runFor($shopId, $uid);
     }
 
     public function testSms(?string $uid, string $phone): array
@@ -251,6 +354,14 @@ class OrganizationIntegrations
         } catch (\Throwable $e) {
             report($e);
             throw new \RuntimeException('Could not reach the SMS gateway. Check the API address and the server\'s internet connection.');
+        }
+    }
+
+    private function shopForOwner(?string $uid, string $shopId): void
+    {
+        $this->ownerOnly($uid);
+        if (! Shop::query()->where('id', $shopId)->where('status', 'active')->exists()) {
+            throw new \RuntimeException('Shop not found.');
         }
     }
 

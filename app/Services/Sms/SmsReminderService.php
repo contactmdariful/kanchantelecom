@@ -26,11 +26,17 @@ class SmsReminderService
             return [401, ['ok' => false, 'error' => 'unauthorized']];
         }
 
+        return [200, $this->runFor($shopId, $uid)];
+    }
+
+    /** The caller has already been checked. */
+    public function runFor(string $shopId, string $uid): array
+    {
         if (! $this->events->shopOn($shopId)) {
-            return [200, ['ok' => true, 'skipped' => true, 'reason' => 'sms_disabled', 'processed' => 0]];
+            return ['ok' => true, 'skipped' => true, 'reason' => 'sms_disabled', 'processed' => 0, 'sent' => 0];
         }
 
-        $rules = SmsAutomationRule::where('shop_id', $shopId)->where('is_enabled', true)->get()->keyBy('rule_type');
+        $rules = SmsAutomationRule::withoutShopScope()->where('shop_id', $shopId)->where('is_enabled', true)->get()->keyBy('rule_type');
         $due = ['processed' => 0, 'sent' => 0];
         $installment = ['processed' => 0, 'sent' => 0];
 
@@ -70,12 +76,13 @@ class SmsReminderService
             }
         }
 
-        return [200, [
+        return [
             'ok' => true,
             'processed' => $due['processed'] + $installment['processed'],
+            'sent' => $due['sent'] + $installment['sent'],
             'due' => $due,
             'installment' => $installment,
-        ]];
+        ];
     }
 
     /** $alsoIds: older logs were kept per invoice, so those count as "already reminded" too. */

@@ -70,8 +70,8 @@ class TableAccess
         // Which messages go out costs the owner money, so only the owner changes it.
         'sms_automation_rules' => [self::S, self::S, self::S],
         'sms_logs' => [self::M, self::AM, self::AM],
-        'sms_settings' => [self::AM, self::AM, self::AM],
-        'sms_templates' => [self::AM, self::AM, self::AM],
+        'sms_settings' => [self::S, self::S, self::S],
+        'sms_templates' => [self::S, self::S, self::S],
         'stock_items' => [self::M, self::M, self::AM],
         'stock_movements' => [self::M, self::M, self::AM],
         'store_settings' => [self::AM, self::AM, self::AM],
@@ -210,8 +210,8 @@ class TableAccess
             'store_settings' => Authz::hasAnyRole($uid, self::shopId()) ? $query : $query->whereRaw('1 = 0'),
             'ui_events', 'welcome_emails', 'shop_impersonation_sessions', 'shop_impersonation_tokens' => $query->whereRaw('1 = 0'),
             'access_denial_logs' => Authz::hasShopRole($uid, self::shopId(), self::A) ? $query : $query->whereRaw('1 = 0'),
-            // Holds the SMS gateway API key.
-            'sms_settings' => Authz::hasShopRole($uid, self::shopId(), self::AM) ? $query : $query->whereRaw('1 = 0'),
+            // May still hold an SMS gateway API key: the owner's business only.
+            'sms_settings' => Authz::isSuperAdmin($uid) ? $query : $query->whereRaw('1 = 0'),
             'inventory_drift_alerts' => Authz::hasShopRole($uid, self::shopId(), self::AM) ? $query : $query->whereRaw('1 = 0'),
             default => $query,
         };

@@ -93,11 +93,7 @@ class SendSmsService
             return ['ok' => false, 'status' => 'skipped', 'reason' => 'sms_disabled', 'error' => 'SMS is switched off for this shop'];
         }
 
-        // A shop's own gateway first, else the organization's.
-        $own = $settings->api_key && $settings->sender_id;
-        $gateway = $own
-            ? ['key' => $settings->api_key, 'sender' => $settings->sender_id, 'url' => $settings->api_base_url ?: 'http://bulksmsbd.net/api/smsapi']
-            : OrganizationIntegrations::smsGateway();
+        $gateway = OrganizationIntegrations::gatewayFor($settings);
 
         if (! $gateway) {
             SmsLog::create([

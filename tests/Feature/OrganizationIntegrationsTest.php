@@ -97,8 +97,13 @@ class OrganizationIntegrationsTest extends TestCase
         $this->assertSame('sent', $sent['status'] ?? null, json_encode($sent));
         Http::assertSent(fn ($r) => $r['api_key'] === 'ORGKEY' && $r['senderid'] === 'ORGSENDER' && $r->url() === 'https://bulksmsbd.net/api/smsapi');
 
-        // A shop with its own key keeps it.
+        // One account for every shop: a key left inside a shop is not used while the owner's is set up.
         SmsSetting::withoutShopScope()->where('shop_id', $this->shop->id)->update(['api_key' => 'SHOPKEY', 'sender_id' => 'SHOPSENDER']);
+        $this->sendSms();
+        Http::assertNotSent(fn ($r) => $r['api_key'] === 'SHOPKEY');
+
+        // Without the owner's account the old shop key still delivers.
+        DB::table('organization_settings')->update(['sms_enabled' => false]);
         $this->sendSms();
         Http::assertSent(fn ($r) => $r['api_key'] === 'SHOPKEY' && $r['senderid'] === 'SHOPSENDER');
     }
