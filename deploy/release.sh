@@ -96,6 +96,9 @@ if ! grep -q '^APP_KEY=base64' "$SHARED_DIR/.env"; then
   php artisan key:generate --force
 fi
 
+echo "== Backing up the database before migrating =="
+php artisan db:backup
+
 echo "== Running migrations =="
 php artisan migrate --force
 
