@@ -77,6 +77,7 @@ class CustomerQueryService
                 $q->where('is_system', true)
                     ->orWhere('name', 'like', "%{$search}%")
                     ->orWhere('phone', 'like', "%{$search}%")
+                    ->orWhere('address', 'like', "%{$search}%")
                     ->orWhere('email', 'like', "%{$search}%");
             });
         }
