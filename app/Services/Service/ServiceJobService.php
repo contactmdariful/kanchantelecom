@@ -13,7 +13,9 @@ use App\Services\BdDate;
 use App\Services\Sales\CompletePosSaleService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 /**
@@ -198,6 +200,7 @@ class ServiceJobService
             'sale_id' => $j->sale_id, 'invoice_no' => $j->business_invoice_no ?: $j->sale_invoice_no,
             'sale_cancelled' => $j->sale_status === 'cancelled',
             'due' => $j->sale_id && $j->sale_status !== 'cancelled' ? (float) $j->sale_due : 0.0,
+            'track_token' => $j->track_token,
             'status_since' => $j->status_since ?: $j->created_at, 'ready_at' => $j->ready_at,
             'informed_at' => $j->informed_at, 'pickup_on' => $j->pickup_on,
         ];
@@ -263,6 +266,7 @@ class ServiceJobService
     public function get(?string $uid, string $jobId): array
     {
         [$shopId, , $manage] = $this->enter($uid);
+        $repair = $this->canRepair($uid, $shopId);
         $j = $this->jobs($shopId)->where('j.id', $jobId)->first($this->columns());
         if (! $j) {
             throw new \RuntimeException('Job not found.');
@@ -279,8 +283,16 @@ class ServiceJobService
                 return $manage ? $row + ['unit_cost' => (float) $p->unit_cost] : $row;
             })->all();
 
+        $photos = DB::table('service_job_photos')->where('job_id', $jobId)->orderBy('created_at')->orderBy('id')->get(['id', 'created_at', 'deleted_at']);
+        $job = $this->present($j, $this->advances([$j->id]));
+        if ($repair) {
+            $job += ['lock_code' => $this->unlock($j->lock_code), 'lock_pattern' => $this->unlock($j->lock_pattern)];
+        }
+
         return [
-            'job' => $this->present($j, $this->advances([$j->id])),
+            'job' => $job,
+            'photos' => $photos->whereNull('deleted_at')->map(fn ($p) => ['id' => $p->id, 'created_at' => $p->created_at])->values()->all(),
+            'photos_removed' => $photos->whereNotNull('deleted_at')->count(),
             'events' => $events->map(fn ($e) => (array) $e + [])->all(),
             'parts' => $parts,
             'parts_cost' => $manage ? (float) DB::table('service_job_parts')->where('job_id', $jobId)->whereNull('removed_at')->sum('unit_cost') : null,
@@ -303,6 +315,7 @@ class ServiceJobService
         $advance = $this->money($in['advance'] ?? 0, 'Advance');
         $promised = $this->dateTime($in['promised_at'] ?? null);
         $key = $this->text($in, 'client_key', 60) ?: null;
+        $lock = $this->lock($in);
 
         if ($name === '') {
             throw new \RuntimeException('Enter the customer name.');
@@ -316,7 +329,7 @@ class ServiceJobService
         $technician = $this->technician($shopId, $in['technician_id'] ?? null);
         $account = $advance > 0 ? $this->account($shopId, $in['account_id'] ?? null) : null;
 
-        return DB::transaction(function () use ($uid, $shopId, $in, $name, $phone, $address, $device, $problem, $price, $advance, $promised, $key, $technician, $account) {
+        return DB::transaction(function () use ($uid, $shopId, $in, $name, $phone, $address, $device, $problem, $price, $advance, $promised, $key, $technician, $account, $lock) {
             // One job number at a time per shop.
             DB::table('shops')->where('id', $shopId)->lockForUpdate()->first();
 
@@ -341,7 +354,8 @@ class ServiceJobService
                 'price' => $price, 'promised_at' => $promised, 'status' => 'received',
                 'technician_id' => $technician, 'client_key' => $key, 'received_by' => $uid,
                 'created_at' => $now, 'updated_at' => $now, 'status_since' => $now,
-            ]);
+                'track_token' => Str::random(20),
+            ] + $lock);
             $this->event($shopId, $id, $uid, 'created', 'received', null, $price);
 
             if ($advance > 0) {
@@ -393,6 +407,18 @@ class ServiceJobService
                     $said[] = 'Delivery time: '.($job->promised_at ? substr($job->promised_at, 0, 16) : '—').' → '.($promised ? substr($promised, 0, 16) : '—');
                 }
             }
+            // The lock itself is never written into the history.
+            if ($lock = $this->lock($in)) {
+                $old = [$this->unlock($job->lock_code), $this->unlock($job->lock_pattern)];
+                $new = [
+                    array_key_exists('lock_code', $lock) ? $this->unlock($lock['lock_code']) : $old[0],
+                    array_key_exists('lock_pattern', $lock) ? $this->unlock($lock['lock_pattern']) : $old[1],
+                ];
+                if ($new !== $old) {
+                    $change += $lock;
+                    $said[] = 'Screen lock changed';
+                }
+            }
             if ($change) {
                 DB::table('service_jobs')->where('id', $job->id)->update($change + ['updated_at' => $this->now()]);
                 $this->event($shopId, $job->id, $uid, 'edited', null, implode("\n", $said));
@@ -430,7 +456,7 @@ class ServiceJobService
                 // Ready <-> not repaired keeps the waiting time; going back to work starts it again.
                 $waiting = ['ready', 'not_repaired'];
                 if (! in_array($status, $waiting, true)) {
-                    $change += ['ready_at' => null, 'informed_at' => null, 'pickup_on' => null];
+                    $change += ['ready_at' => null, 'informed_at' => null, 'pickup_on' => null, 'reminded_at' => null, 'reminder_count' => 0];
                 } elseif (! in_array($job->status, $waiting, true)) {
                     $change['ready_at'] = $this->now();
                 }
@@ -846,6 +872,8 @@ class ServiceJobService
                 'status' => $status, 'status_note' => $note ?: $job->status_note, 'final_price' => $price,
                 'advance_total' => min($held, $price), 'sale_id' => $saleId,
                 'closed_at' => $now, 'closed_by' => $uid, 'updated_at' => $now,
+                'commission' => $repaired ? $this->commission($shopId, $job->technician_id, $price - $cost) : null,
+                'lock_code' => null, 'lock_pattern' => null,
             ]);
             if (abs($price - (float) $job->price) > 0.001) {
                 $this->event($shopId, $job->id, $uid, 'price', null, 'Changed at delivery. Was ৳'.number_format((float) $job->price, 2), $price);
@@ -879,11 +907,154 @@ class ServiceJobService
             $now = $this->now();
             DB::table('service_jobs')->where('id', $job->id)->update([
                 'status' => 'cancelled', 'status_note' => $note, 'closed_at' => $now, 'closed_by' => $uid, 'updated_at' => $now,
+                'lock_code' => null, 'lock_pattern' => null,
             ]);
             $this->event($shopId, $job->id, $uid, 'cancelled', 'cancelled', $note);
 
             return ['job_id' => $job->id, 'status' => 'cancelled'];
         });
+    }
+
+    /* ------------------------------------------------------------ photos */
+
+    public const MAX_PHOTOS = 4;
+
+    /** A picture of the device as it came in, already made small by the screen. */
+    public function addPhoto(?string $uid, array $in): array
+    {
+        [$shopId] = $this->enter($uid);
+        $this->needRepair($uid, $shopId);
+        $data = base64_decode((string) preg_replace('/^data:image\/jpe?g;base64,/', '', (string) ($in['data'] ?? '')), true);
+        $info = $data ? @getimagesizefromstring($data) : false;
+        if (! $info || $info[2] !== IMAGETYPE_JPEG || $info[0] > 2000 || $info[1] > 2000) {
+            throw new \RuntimeException('This picture could not be read. Take it again.');
+        }
+        if (strlen($data) > 900 * 1024) {
+            throw new \RuntimeException('This picture is too big.');
+        }
+
+        return $this->onOpenJob($shopId, (string) ($in['job_id'] ?? ''), function ($job) use ($uid, $shopId, $data) {
+            if (DB::table('service_job_photos')->where('job_id', $job->id)->whereNull('deleted_at')->count() >= self::MAX_PHOTOS) {
+                throw new \RuntimeException('A job can have '.self::MAX_PHOTOS.' photos.');
+            }
+            $id = (string) Str::uuid();
+            // Private storage: the web server cannot serve these directly.
+            $path = "service-photos/{$shopId}/{$job->id}/{$id}.jpg";
+            if (! Storage::disk('local')->put($path, $data)) {
+                throw new \RuntimeException('The picture could not be saved.');
+            }
+            DB::table('service_job_photos')->insert(['id' => $id, 'shop_id' => $shopId, 'job_id' => $job->id, 'path' => $path,
+                'size' => strlen($data), 'added_by' => $uid, 'created_at' => $this->now()]);
+
+            return ['job_id' => $job->id, 'photo_id' => $id];
+        });
+    }
+
+    public function photos(?string $uid, string $jobId): array
+    {
+        [$shopId] = $this->enter($uid);
+        $this->needRepair($uid, $shopId);
+        $this->find($shopId, $jobId);
+
+        return DB::table('service_job_photos')->where('job_id', $jobId)->whereNull('deleted_at')->orderBy('created_at')->orderBy('id')->get()
+            ->map(function ($p) {
+                $data = Storage::disk('local')->get($p->path);
+
+                return $data === null ? null : ['id' => $p->id, 'src' => 'data:image/jpeg;base64,'.base64_encode($data)];
+            })->filter()->values()->all();
+    }
+
+    public function removePhoto(?string $uid, array $in): array
+    {
+        [$shopId, $desk] = $this->enter($uid);
+        $this->needDesk($desk);
+
+        return $this->onOpenJob($shopId, (string) ($in['job_id'] ?? ''), function ($job) use ($shopId, $in) {
+            $photo = DB::table('service_job_photos')->where('shop_id', $shopId)->where('job_id', $job->id)
+                ->where('id', (string) ($in['photo_id'] ?? ''))->whereNull('deleted_at')->first()
+                ?? throw new \RuntimeException('This photo was already removed.');
+            Storage::disk('local')->delete($photo->path);
+            DB::table('service_job_photos')->where('id', $photo->id)->update(['deleted_at' => $this->now()]);
+
+            return ['job_id' => $job->id];
+        });
+    }
+
+    /* ------------------------------------------------------------ commission */
+
+    /** Only the owner or manager sees or sets what technicians earn per job. */
+    public function commissions(?string $uid): array
+    {
+        [$shopId, , $manage] = $this->enter($uid);
+        if (! $manage) {
+            throw new AuthorizationException('Only a shop admin or manager can see commission.');
+        }
+
+        return DB::table('service_commissions')->where('shop_id', $shopId)->get()
+            ->map(fn ($c) => ['user_id' => $c->user_id, 'type' => $c->type, 'value' => (float) $c->value])->all();
+    }
+
+    public function setCommission(?string $uid, array $in): array
+    {
+        [$shopId, , $manage] = $this->enter($uid);
+        if (! $manage) {
+            throw new AuthorizationException('Only a shop admin or manager can set commission.');
+        }
+        $user = $this->technician($shopId, $in['user_id'] ?? null) ?? throw new \RuntimeException('Choose the technician.');
+        $type = (string) ($in['type'] ?? 'none');
+        $key = ['shop_id' => $shopId, 'user_id' => $user];
+        if ($type === 'none') {
+            DB::table('service_commissions')->where($key)->delete();
+
+            return ['ok' => true];
+        }
+        if (! in_array($type, ['percent', 'fixed'], true)) {
+            throw new \RuntimeException('Choose the kind of commission.');
+        }
+        $value = $this->money($in['value'] ?? null, 'Commission');
+        if ($value <= 0 || ($type === 'percent' && $value > 100)) {
+            throw new \RuntimeException($type === 'percent' ? 'Enter a percentage from 1 to 100.' : 'Enter the amount per job.');
+        }
+        DB::table('service_commissions')->updateOrInsert($key, ['type' => $type, 'value' => $value, 'updated_at' => $this->now()]);
+
+        return ['ok' => true];
+    }
+
+    /** Worked out once, at delivery, so a later change of rate does not rewrite the past. */
+    private function commission(string $shopId, ?string $technician, float $earned): ?float
+    {
+        $rule = $technician ? DB::table('service_commissions')->where('shop_id', $shopId)->where('user_id', $technician)->first() : null;
+        if (! $rule) {
+            return null;
+        }
+
+        return round($rule->type === 'percent' ? max(0, $earned) * (float) $rule->value / 100 : (float) $rule->value, 2);
+    }
+
+    /* ------------------------------------------------------------ screen lock */
+
+    /** Encrypted columns for whichever of the two was sent. */
+    private function lock(array $in): array
+    {
+        $out = [];
+        if (array_key_exists('lock_code', $in)) {
+            $code = $this->text($in, 'lock_code', 40);
+            $out['lock_code'] = $code === '' ? null : Crypt::encryptString($code);
+        }
+        if (array_key_exists('lock_pattern', $in)) {
+            $pattern = (string) ($in['lock_pattern'] ?? '');
+            if ($pattern !== '' && (! preg_match('/^[1-9]{2,9}$/', $pattern) || count(array_unique(str_split($pattern))) !== strlen($pattern))) {
+                throw new \RuntimeException('Draw the pattern again.');
+            }
+            $out['lock_pattern'] = $pattern === '' ? null : Crypt::encryptString($pattern);
+        }
+
+        return $out;
+    }
+
+    private function unlock(?string $value): ?string
+    {
+        return $value ? rescue(fn () => Crypt::decryptString($value), null) : null;
     }
 
     /* ------------------------------------------------------------ report */
@@ -915,7 +1086,11 @@ class ServiceJobService
                 ? max(0, (float) $j->sale_total - (float) ($refunds[$j->sale_id] ?? 0)) : 0.0;
             $cost = (float) ($costs[$j->id] ?? 0);
 
-            return $this->present($j, []) + ['income' => round($income, 2), 'parts_cost' => round($cost, 2), 'profit' => round($income - $cost, 2)];
+            // A cancelled invoice earns nothing, so no commission either.
+            $commission = $j->sale_status === 'cancelled' ? 0.0 : (float) $j->commission;
+
+            return $this->present($j, []) + ['income' => round($income, 2), 'parts_cost' => round($cost, 2),
+                'profit' => round($income - $cost, 2), 'commission' => round($commission, 2)];
         });
 
         $total = fn ($set) => [
@@ -926,6 +1101,7 @@ class ServiceJobService
             'income' => round($set->sum('income'), 2),
             'parts_cost' => round($set->sum('parts_cost'), 2),
             'profit' => round($set->sum('profit'), 2),
+            'commission' => round($set->sum('commission'), 2),
             'due' => round($set->sum('due'), 2),
         ];
 

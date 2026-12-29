@@ -39,6 +39,7 @@ class SmsEvents
         'payment_received' => 'Due / installment payment received',
         'warranty' => 'Warranty: received and ready',
         'service' => 'Servicing: received and ready',
+        'service_reminder' => 'Servicing: reminder to collect',
         'purchase' => 'Purchase (to supplier)',
         'purchase_return' => 'Purchase return (to supplier)',
         'supplier_payment' => 'Payment to supplier',
@@ -392,6 +393,7 @@ class SmsEvents
         $event = match (true) {
             str_starts_with($template, 'ledger_') => 'ledger',
             str_starts_with($template, 'warranty_') => 'warranty',
+            $template === 'service_reminder' => 'service_reminder',
             str_starts_with($template, 'service_') => 'service',
             $template === 'sale_exchange' => 'sale_return',
             $template === 'supplier_purchase' => 'purchase',

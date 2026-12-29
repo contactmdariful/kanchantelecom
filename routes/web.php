@@ -36,5 +36,17 @@ $serveSpa = function () {
         ->setCache(['no_cache' => true, 'no_store' => true, 'must_revalidate' => true, 'private' => true]);
 };
 
+// The customer's status page from the slip's QR code; no session, no cookies.
+Route::get('/s/{token}', \App\Http\Controllers\ServiceStatusController::class)
+    ->where('token', '[A-Za-z0-9]{16,32}')
+    ->middleware('throttle:60,1')
+    ->withoutMiddleware([
+        \Illuminate\Cookie\Middleware\EncryptCookies::class,
+        \Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse::class,
+        \Illuminate\Session\Middleware\StartSession::class,
+        \Illuminate\View\Middleware\ShareErrorsFromSession::class,
+        \Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class,
+    ]);
+
 Route::get('/', $serveSpa);
 Route::get('/{any}', $serveSpa)->where('any', '^(?!api).*$');

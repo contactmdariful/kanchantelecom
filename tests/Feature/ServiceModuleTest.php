@@ -298,4 +298,115 @@ class ServiceModuleTest extends TestCase
         $this->ok('service_set_shop_switch', ['_shop' => $this->shop->id, '_on' => true], $owner);
         $this->assertCount(1, $this->ok('service_list', [])['jobs']);
     }
+
+    private function photo(): string
+    {
+        $img = imagecreatetruecolor(40, 30);
+        ob_start();
+        imagejpeg($img);
+
+        return 'data:image/jpeg;base64,'.base64_encode(ob_get_clean());
+    }
+
+    public function test_screen_lock_is_encrypted_hidden_from_other_screens_and_forgotten_at_delivery(): void
+    {
+        $job = $this->job(['lock_code' => '4821', 'lock_pattern' => '14789']);
+        $raw = DB::table('service_jobs')->where('id', $job)->first();
+        $this->assertStringNotContainsString('4821', $raw->lock_code);
+        $got = $this->ok('service_get', ['_job_id' => $job], $this->tech);
+        $this->assertSame(['4821', '14789'], [$got['job']['lock_code'], $got['job']['lock_pattern']]);
+        $this->assertArrayNotHasKey('lock_code', $this->ok('service_list', ['_payload' => []])['jobs'][0]);
+        $this->ok('service_update', ['_payload' => ['job_id' => $job, 'lock_code' => '9999', 'lock_pattern' => '']]);
+        $got = $this->ok('service_get', ['_job_id' => $job]);
+        $this->assertSame(['9999', null], [$got['job']['lock_code'], $got['job']['lock_pattern']]);
+        $this->assertStringNotContainsString('9999', json_encode($got['events']));
+        $this->refused('service_update', ['_payload' => ['job_id' => $job, 'lock_pattern' => '1123']], 'pattern');
+        $this->mark($job, 'ready');
+        $this->ok('service_deliver', ['_payload' => ['job_id' => $job, 'final_price' => 0]]);
+        $this->assertNull(DB::table('service_jobs')->where('id', $job)->value('lock_code'));
+    }
+
+    public function test_photos_are_private_limited_and_removed_a_week_after_closing(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $job = $this->job();
+        foreach (range(1, 4) as $i) {
+            $this->ok('service_add_photo', ['_payload' => ['job_id' => $job, 'data' => $this->photo()]], $this->tech);
+        }
+        $this->refused('service_add_photo', ['_payload' => ['job_id' => $job, 'data' => $this->photo()]], '4 photos');
+        $this->refused('service_add_photo', ['_payload' => ['job_id' => $job, 'data' => base64_encode('<?php echo 1;')]], 'could not be read');
+        $list = $this->ok('service_photos', ['_job_id' => $job]);
+        $this->assertCount(4, $list);
+        $this->ok('service_remove_photo', ['_payload' => ['job_id' => $job, 'photo_id' => $list[0]['id']]]);
+        $maintain = app(\App\Services\Service\ServiceMaintenance::class);
+        $this->mark($job, 'ready');
+        $this->ok('service_deliver', ['_payload' => ['job_id' => $job, 'final_price' => 0]]);
+        $this->assertSame(0, $maintain->removeOldPhotos());
+        $this->travel(8)->days();
+        $this->assertSame(3, $maintain->removeOldPhotos());
+        $this->assertSame([], \Illuminate\Support\Facades\Storage::disk('local')->allFiles());
+        $got = $this->ok('service_get', ['_job_id' => $job]);
+        $this->assertSame([[], 4], [$got['photos'], $got['photos_removed']]);
+        $this->assertSame('Samsung A12', $got['job']['device']);
+    }
+
+    public function test_status_page_shows_the_step_but_nothing_private(): void
+    {
+        $job = $this->job(['lock_code' => '4821', 'customer_address' => 'Station Road', 'advance' => 500]);
+        $token = DB::table('service_jobs')->where('id', $job)->value('track_token');
+        auth()->forgetGuards();
+        $this->get('/s/'.$token)->assertOk()->assertSee('SV-0001')->assertSee('৳1,000')->assertSee('জমা নেওয়া হয়েছে')
+            ->assertDontSee('Karim')->assertDontSee('01711000000')->assertDontSee('Station Road')->assertDontSee('4821')
+            ->assertHeader('X-Robots-Tag', 'noindex, nofollow');
+        $this->get('/s/'.str_repeat('a', 20))->assertNotFound();
+        $this->mark($job, 'ready');
+        auth()->forgetGuards();
+        $this->get('/s/'.$token)->assertSee('ঠিক হয়েছে, নিয়ে যান');
+    }
+
+    public function test_pickup_reminder_goes_at_most_twice_and_only_when_switched_on(): void
+    {
+        \Illuminate\Support\Facades\Http::fake(['*' => \Illuminate\Support\Facades\Http::response(['response_code' => 202])]);
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-01 12:00', 'Asia/Dhaka'));
+        app(\App\Services\Sms\SmsDefaults::class)->createMissing($this->shop->id);
+        DB::table('sms_settings')->where('shop_id', $this->shop->id)->update(['is_enabled' => true, 'api_key' => 'k', 'sender_id' => 's']);
+        $job = $this->job();
+        $this->mark($job, 'ready');
+        $run = fn () => app(\App\Services\Service\ServiceMaintenance::class)->remind();
+        $this->travel(4)->days();
+        $this->assertSame(0, $run(), 'off until the owner switches it on');
+        DB::table('sms_automation_rules')->where('shop_id', $this->shop->id)->where('rule_type', 'service_reminder')->update(['is_enabled' => true]);
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-05 23:00', 'Asia/Dhaka'));
+        $this->assertSame(0, $run(), 'not at night');
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-06 11:00', 'Asia/Dhaka'));
+        $this->assertSame(1, $run());
+        $this->assertSame(0, $run());
+        $this->travel(8)->days();
+        $this->assertSame(1, $run());
+        $this->travel(30)->days();
+        $this->assertSame(0, $run());
+        \Illuminate\Support\Facades\Http::assertSentCount(2);
+    }
+
+    public function test_commission_is_optional_and_fixed_at_delivery(): void
+    {
+        $this->refused('service_commissions', [], 'manager', $this->tech);
+        $this->refused('service_set_commission', ['_payload' => ['user_id' => $this->tech->id, 'type' => 'percent', 'value' => 50]], 'manager', $this->tech);
+        $deliver = function (): string {
+            $job = $this->job(['technician_id' => $this->tech->id]);
+            $this->ok('service_add_part', ['_payload' => ['job_id' => $job, 'product_id' => $this->part, 'quantity' => 1]]);
+            $this->mark($job, 'ready');
+            $this->ok('service_deliver', ['_payload' => ['job_id' => $job, 'final_price' => 1500, 'paid_now' => 1500, 'account_id' => $this->cash->id]]);
+
+            return $job;
+        };
+        $none = $deliver();
+        $this->ok('service_set_commission', ['_payload' => ['user_id' => $this->tech->id, 'type' => 'percent', 'value' => 40]]);
+        $with = $deliver();
+        $this->ok('service_set_commission', ['_payload' => ['user_id' => $this->tech->id, 'type' => 'none']]);
+        $this->assertNull(DB::table('service_jobs')->where('id', $none)->value('commission'));
+        $this->assertSame(400.0, (float) DB::table('service_jobs')->where('id', $with)->value('commission'));
+        $report = $this->ok('service_report', []);
+        $this->assertSame(400.0, (float) $report['totals']['commission']);
+    }
 }

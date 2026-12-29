@@ -103,7 +103,7 @@ class OrganizationIntegrations
                     'events' => collect(SmsEvents::EVENTS)->map(fn ($label, $event) => (bool) (
                         $rules->get($shop->id)?->firstWhere('rule_type', $event)?->is_enabled
                         ?? SmsDefaults::RULES[$event][2]))->all(),
-                    'reminders' => collect(['due_reminder', 'installment_reminder'])->mapWithKeys(function ($type) use ($rules, $shop) {
+                    'reminders' => collect(['due_reminder', 'installment_reminder', 'service_reminder'])->mapWithKeys(function ($type) use ($rules, $shop) {
                         $rule = $rules->get($shop->id)?->firstWhere('rule_type', $type);
 
                         return [$type => [
@@ -221,7 +221,7 @@ class OrganizationIntegrations
                 SmsSetting::withoutShopScope()->where('shop_id', $shopId)
                     ->update(['display_name' => mb_substr(trim((string) $in['sms_name']), 0, 60) ?: null]);
             }
-            foreach (['due_reminder', 'installment_reminder'] as $type) {
+            foreach (['due_reminder', 'installment_reminder', 'service_reminder'] as $type) {
                 if (! isset($in[$type])) {
                     continue;
                 }
