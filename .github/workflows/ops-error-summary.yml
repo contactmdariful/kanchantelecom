@@ -42,3 +42,13 @@ jobs:
             echo "== disk =="
             df -h "$HOME" | tail -1 | awk '{print $2, $3, $4, $5}'
             quota -s 2>/dev/null | tail -n +3 | awk '{print $2, $3, $4}'
+            echo "== access log files =="
+            ls -lL --time-style=+%F_%T "$HOME"/access-logs/ 2>/dev/null | awk '{print $5, $6, $7}'
+            echo "== latest login calls and failed API calls, per log =="
+            for f in "$HOME"/access-logs/*; do
+              [ -f "$f" ] || continue
+              n=$(basename "$f")
+              case "$n" in *dokan*) ;; *) continue;; esac
+              echo "-- $n"
+              awk '$7 ~ /^\/api\// && ($7 ~ /sign-in-with-identifier/ || $9+0 >= 400) {sub(/\?.*/,"",$7); gsub(/[0-9a-f]{8}-[0-9a-f-]{27}/,"ID",$7); print $4, $5, $6, $7, $9, $10}' "$f" | tail -n 15
+            done
