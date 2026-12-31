@@ -37,6 +37,15 @@ if [ ! -f "$SRC/index.html" ]; then
   exit 1
 fi
 
+# 2026-12-31 (UTC) outage: a bundle built without VITE_API_BASE_URL silently
+# talked to the old Supabase backend, so nobody could sign in. Refuse it.
+# Build with: VITE_API_BASE_URL=https://dokan.kanchantelecom.com/api npm run build
+if ! grep -qF 'https://dokan.kanchantelecom.com/api' "$SRC"/assets/*.js ||
+   grep -qE 'https://[a-z0-9]+\.supabase\.co' "$SRC"/assets/*.js; then
+  echo "ERROR: this build does not point at the live API (VITE_API_BASE_URL was not set)." >&2
+  exit 1
+fi
+
 if [ ! -f "$DEST/index.php" ]; then
   echo "ERROR: $DEST/index.php is missing BEFORE the sync even starts — refusing to run" \
        "(this script's whole purpose is to protect that file; something else already" \
