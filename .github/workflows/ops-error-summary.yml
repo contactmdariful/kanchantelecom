@@ -52,3 +52,7 @@ jobs:
               echo "-- $n"
               awk '$7 ~ /^\/api\// && ($7 ~ /sign-in-with-identifier/ || $9+0 >= 400) {sub(/\?.*/,"",$7); gsub(/[0-9a-f]{8}-[0-9a-f-]{27}/,"ID",$7); print $4, $5, $6, $7, $9, $10}' "$f" | tail -n 15
             done
+            echo "== served bundle =="
+            P="$HOME/dokan-laravel/current/public"
+            i=$(grep -oE 'assets/index-[^"]+\.js' "$P/index.html" | head -1); echo "$i"
+            echo "live-api: $(grep -c 'dokan.kanchantelecom.com/api' "$P/$i")  supabase-url: $(grep -cE 'https://[a-z0-9]+\.supabase\.co' "$P/$i")"
