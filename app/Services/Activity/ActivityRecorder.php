@@ -77,6 +77,8 @@ class ActivityRecorder
         'service_log_call' => ['service', 'Logged a call to a service customer', 'service_jobs', 'job_id', null],
         'service_add_part' => ['service', 'Added a part to a service job', 'service_jobs', 'job_id', null],
         'service_remove_part' => ['service', 'Removed a part from a service job', 'service_jobs', 'job_id', null],
+        'service_add_extra' => ['service', 'Added an extra service to a service job', 'service_jobs', 'job_id', 'charge'],
+        'service_remove_extra' => ['service', 'Removed an extra service from a service job', 'service_jobs', 'job_id', null],
         'service_add_advance' => ['service', 'Took service advance', 'service_jobs', 'job_id', 'amount'],
         'service_refund_advance' => ['service', 'Returned service advance', 'service_jobs', 'job_id', 'amount'],
         'service_deliver' => ['service', 'Handed over a serviced device', 'service_jobs', 'job_id', 'final_price'],

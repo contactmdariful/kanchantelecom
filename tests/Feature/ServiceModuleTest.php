@@ -409,4 +409,88 @@ class ServiceModuleTest extends TestCase
         $report = $this->ok('service_report', []);
         $this->assertSame(400.0, (float) $report['totals']['commission']);
     }
+
+    public function test_extra_services_are_cost_only_the_shop_sees_and_reach_the_profit_report(): void
+    {
+        $job = $this->job(['price' => 1500, 'technician_id' => $this->tech->id]);
+        $start = (float) DB::table('accounts')->where('id', $this->cash->id)->value('current_balance');
+        $balance = fn () => (float) DB::table('accounts')->where('id', $this->cash->id)->value('current_balance') - $start;
+        $this->refused('service_add_extra', ['_payload' => ['job_id' => $job, 'name' => '', 'cost' => 5]], 'what the service is');
+        $this->ok('service_add_part', ['_payload' => ['job_id' => $job, 'product_id' => $this->part, 'quantity' => 1]]);
+        $this->ok('service_add_advance', ['_payload' => ['job_id' => $job, 'amount' => 1000, 'account_id' => $this->cash->id]]);
+        $add = ['job_id' => $job, 'name' => 'Online unlock', 'cost' => 500, 'charge' => 1000, 'account_id' => $this->cash->id, 'client_key' => 'x1'];
+        $this->ok('service_add_extra', ['_payload' => $add]);
+        $this->ok('service_add_extra', ['_payload' => $add]);
+        $this->assertSame(500.0, $balance());
+        // The technician adds one too, without touching money.
+        $this->ok('service_add_extra', ['_payload' => ['job_id' => $job, 'name' => 'Lathe work', 'cost' => 100, 'charge' => 0]], $this->tech);
+        $this->refused('service_add_extra', ['_payload' => ['job_id' => $job, 'name' => 'Y', 'cost' => 1, 'account_id' => $this->cash->id]], '', $this->tech);
+        $seen = $this->ok('service_get', ['_job_id' => $job], $this->tech);
+        $this->assertArrayNotHasKey('cost', $seen['extras'][0]);
+        $this->assertNull($seen['extra_cost']);
+        $got = $this->ok('service_get', ['_job_id' => $job]);
+        $this->assertSame([600.0, 2], [(float) $got['extra_cost'], count($got['extras'])]);
+        $this->assertStringNotContainsString('500', json_encode(array_column($got['events'], 'note')));
+        // A mistake is taken off and its money comes back.
+        $this->ok('service_add_extra', ['_payload' => ['job_id' => $job, 'name' => 'Wrong', 'cost' => 50, 'account_id' => $this->cash->id]]);
+        $wrong = collect($this->ok('service_get', ['_job_id' => $job])['extras'])->firstWhere('name', 'Wrong');
+        $this->ok('service_remove_extra', ['_payload' => ['job_id' => $job, 'extra_id' => $wrong['id']]]);
+        $this->assertSame(500.0, $balance());
+        $this->mark($job, 'ready');
+        $this->ok('service_deliver', ['_payload' => ['job_id' => $job, 'final_price' => 1500, 'paid_now' => 500, 'account_id' => $this->cash->id]]);
+        $partCost = (float) DB::table('service_job_parts')->where('job_id', $job)->sum('unit_cost');
+        $report = $this->ok('service_report', []);
+        $this->assertSame(1500.0 - $partCost - 600, (float) $report['totals']['profit']);
+        $this->assertSame(600.0, (float) $report['totals']['extra_cost']);
+        $item = DB::table('sale_items')->where('sale_id', DB::table('service_jobs')->where('id', $job)->value('sale_id'))->first();
+        $this->assertSame([$partCost + 600, 1500.0], [(float) $item->extra_line_cost, (float) $item->total]);
+        $this->assertSame(1500.0 - $partCost - 600, (float) $item->profit_amount);
+        $this->assertSame(['Lathe work', 'Online unlock'], collect($this->ok('service_extra_names'))->pluck('name')->sort()->values()->all());
+    }
+
+    public function test_an_existing_customer_is_found_and_the_job_joins_their_record(): void
+    {
+        $known = \App\Models\Customer::create(['shop_id' => $this->shop->id, 'name' => 'Abdul Kader', 'phone' => '+880 1855-000111', 'address' => 'College Road']);
+        $noPhone = \App\Models\Customer::create(['shop_id' => $this->shop->id, 'name' => 'Old Buyer', 'phone' => '', 'address' => null]);
+        $found = $this->ok('service_search_customers', ['_search' => 'road kader']);
+        $this->assertSame([$known->id], array_column($found, 'id'));
+        $count = DB::table('customers')->count();
+        $a = $this->job(['customer_name' => 'Abdul Kader', 'customer_phone' => '01855000111', 'customer_id' => $known->id]);
+        $b = $this->job(['customer_name' => 'Old Buyer', 'customer_phone' => '01966000222', 'customer_id' => $noPhone->id]);
+        $this->assertSame([$known->id, $noPhone->id], [DB::table('service_jobs')->where('id', $a)->value('customer_id'), DB::table('service_jobs')->where('id', $b)->value('customer_id')]);
+        $this->assertSame($count, DB::table('customers')->count());
+        $this->assertSame('01966000222', $noPhone->fresh()->phone);
+        $this->refused('service_search_customers', ['_search' => ''], '', $this->tech);
+    }
+
+    public function test_parts_can_be_browsed_and_found_by_any_word_order(): void
+    {
+        $name = DB::table('products')->where('id', $this->part)->value('name');
+        $all = $this->ok('service_search_parts', ['_search' => '']);
+        $this->assertContains($this->part, array_column($all, 'product_id'));
+        $reversed = implode(' ', array_reverse(explode(' ', $name)));
+        $this->assertSame($this->part, $this->ok('service_search_parts', ['_search' => $reversed], $this->tech)[0]['product_id']);
+        DB::table('stock_items')->where('product_id', $this->part)->update(['status' => 'sold']);
+        $this->assertSame([], $this->ok('service_search_parts', ['_search' => '']));
+        $this->assertSame(0, $this->ok('service_search_parts', ['_search' => $name])[0]['available']);
+    }
+
+    public function test_money_spent_on_a_job_that_could_not_be_repaired_shows_as_a_loss(): void
+    {
+        $job = $this->job(['price' => 800]);
+        $this->ok('service_add_extra', ['_payload' => ['job_id' => $job, 'name' => 'Server unlock try', 'cost' => 300, 'charge' => 800, 'account_id' => $this->cash->id]]);
+        $this->refused('service_cancel', ['_payload' => ['job_id' => $job, 'note' => 'x']], 'extra service costs');
+        $this->mark($job, 'not_repaired', 'server rejected');
+        $this->ok('service_deliver', ['_payload' => ['job_id' => $job, 'final_price' => 0, 'paid_now' => 0]]);
+        $this->assertSame(-300.0, (float) $this->ok('service_report', [])['totals']['profit']);
+    }
+
+    public function test_an_extra_charge_joins_the_agreed_price_only_when_asked(): void
+    {
+        $job = $this->job(['price' => 0]);
+        $price = fn () => (float) DB::table('service_jobs')->where('id', $job)->value('price');
+        $this->ok('service_add_extra', ['_payload' => ['job_id' => $job, 'name' => 'A', 'cost' => 500, 'charge' => 1000, 'add_to_price' => true]]);
+        $this->ok('service_add_extra', ['_payload' => ['job_id' => $job, 'name' => 'B', 'cost' => 100, 'charge' => 200]]);
+        $this->assertSame(1000.0, $price());
+    }
 }

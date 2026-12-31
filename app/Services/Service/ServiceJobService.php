@@ -265,7 +265,7 @@ class ServiceJobService
 
     public function get(?string $uid, string $jobId): array
     {
-        [$shopId, , $manage] = $this->enter($uid);
+        [$shopId, $desk, $manage] = $this->enter($uid);
         $repair = $this->canRepair($uid, $shopId);
         $j = $this->jobs($shopId)->where('j.id', $jobId)->first($this->columns());
         if (! $j) {
@@ -283,6 +283,13 @@ class ServiceJobService
                 return $manage ? $row + ['unit_cost' => (float) $p->unit_cost] : $row;
             })->all();
 
+        $extras = DB::table('service_job_extras')->where('job_id', $jobId)->whereNull('removed_at')->orderBy('created_at')->orderBy('id')->get()
+            ->map(function ($x) use ($manage, $desk) {
+                $row = ['id' => $x->id, 'name' => $x->name, 'paid_from_account' => $x->account_id !== null];
+
+                return $manage || $desk ? $row + ['cost' => (float) $x->cost, 'charge' => (float) $x->charge] : $row;
+            })->all();
+
         $photos = DB::table('service_job_photos')->where('job_id', $jobId)->orderBy('created_at')->orderBy('id')->get(['id', 'created_at', 'deleted_at']);
         $job = $this->present($j, $this->advances([$j->id]));
         if ($repair) {
@@ -295,6 +302,8 @@ class ServiceJobService
             'photos_removed' => $photos->whereNotNull('deleted_at')->count(),
             'events' => $events->map(fn ($e) => (array) $e + [])->all(),
             'parts' => $parts,
+            'extras' => $extras,
+            'extra_cost' => $manage ? (float) ($this->extraCosts([$jobId])[$jobId] ?? 0) : null,
             'parts_cost' => $manage ? (float) DB::table('service_job_parts')->where('job_id', $jobId)->whereNull('removed_at')->sum('unit_cost') : null,
         ];
     }
@@ -338,7 +347,8 @@ class ServiceJobService
                 return ['job_id' => $old->id, 'job_no' => $old->job_no, 'duplicate' => true];
             }
 
-            $customer = $this->customer($shopId, $name, $phone, $address);
+            $customer = $this->chosenCustomer($shopId, $in['customer_id'] ?? null, $phone, $address)
+                ?? $this->customer($shopId, $name, $phone, $address);
             $seq = (int) DB::table('service_jobs')->where('shop_id', $shopId)->max('job_seq') + 1;
             $jobNo = 'SV-'.str_pad((string) $seq, 4, '0', STR_PAD_LEFT);
             $id = (string) Str::uuid();
@@ -567,31 +577,162 @@ class ServiceJobService
     {
         [$shopId] = $this->enter($uid);
         $this->needRepair($uid, $shopId);
-        $q = trim($search);
-        if (mb_strlen($q) < 2) {
-            return [];
-        }
-        $like = '%'.addcslashes($q, '%_\\').'%';
+        // Every word has to be somewhere, in any order: "a12 display" finds "Display Samsung A12".
+        $words = array_slice(preg_split('/\s+/u', trim($search), -1, PREG_SPLIT_NO_EMPTY), 0, 6);
 
-        return DB::table('stock_items as u')
-            ->join('products as p', 'p.id', '=', 'u.product_id')
+        $query = DB::table('products as p')
+            ->leftJoin('stock_items as u', fn ($j) => $j->on('u.product_id', '=', 'p.id')->where('u.status', 'in_stock')->where('u.shop_id', $shopId))
             ->leftJoin('product_variants as v', 'v.id', '=', 'u.variant_id')
-            ->where('u.shop_id', $shopId)->where('p.shop_id', $shopId)->where('u.status', 'in_stock')
-            ->where(fn ($w) => $w->whereNull('p.track_type')->orWhere('p.track_type', '!=', 'imei'))
-            ->where(function ($w) use ($like) {
-                foreach (['p.name', 'p.item_code', 'p.product_code', 'p.barcode', 'u.barcode', 'u.serial_number'] as $col) {
+            ->leftJoin('brands as b', 'b.id', '=', 'p.brand_id')
+            ->leftJoin('categories as c', 'c.id', '=', 'p.category_id')
+            ->where('p.shop_id', $shopId);
+        foreach ($words as $word) {
+            $like = '%'.addcslashes($word, '%_\\').'%';
+            $query->where(function ($w) use ($like) {
+                foreach (['p.name', 'p.item_code', 'p.product_code', 'p.barcode', 'u.barcode', 'u.serial_number',
+                    'b.name', 'c.name', 'v.color', 'v.ram', 'v.storage', 'v.version', 'v.capacity'] as $col) {
                     $w->orWhere($col, 'like', $like);
                 }
-            })
-            ->groupBy('p.id', 'u.variant_id', 'p.name', 'v.color', 'v.ram', 'v.storage', 'v.version', 'v.capacity')
-            ->orderBy('p.name')->limit(30)
-            ->selectRaw('p.id as product_id, u.variant_id, p.name, v.color, v.ram, v.storage, v.version, v.capacity, count(*) as available')
-            ->get()
+            });
+        }
+        $query->groupBy('p.id', 'u.variant_id', 'p.name', 'p.track_type', 'c.name', 'v.color', 'v.ram', 'v.storage', 'v.version', 'v.capacity')
+            ->selectRaw('p.id as product_id, u.variant_id, p.name, p.track_type, c.name as category, v.color, v.ram, v.storage, v.version, v.capacity, count(u.id) as available');
+        // With nothing typed the list is what can be used now; a search also says what has run out.
+        if (! $words) {
+            $query->having('available', '>', 0)->where(fn ($w) => $w->whereNull('p.track_type')->orWhere('p.track_type', '!=', 'imei'));
+        }
+
+        return $query->orderByRaw('count(u.id) = 0')->orderBy('p.name')->limit(60)->get()
             ->map(fn ($r) => [
                 'product_id' => $r->product_id, 'variant_id' => $r->variant_id,
                 'name' => $this->partName($r->name, $r),
+                'category' => $r->category,
                 'available' => (int) $r->available,
+                // Handsets are sold one by one with their IMEI; they are not repair parts.
+                'imei' => $r->track_type === 'imei',
             ])->all();
+    }
+
+    /* ------------------------------------------------------------ extra services (never in stock) */
+
+    public function addExtra(?string $uid, array $in): array
+    {
+        [$shopId, $desk] = $this->enter($uid);
+        $this->needRepair($uid, $shopId);
+        $name = $this->text($in, 'name', 150);
+        if ($name === '') {
+            throw new \RuntimeException('Write what the service is.');
+        }
+        $cost = $this->money($in['cost'] ?? 0, 'Cost');
+        $charge = $this->money($in['charge'] ?? 0, 'Charge');
+        if ($cost <= 0 && $charge <= 0) {
+            throw new \RuntimeException('Enter the cost or the charge.');
+        }
+        $account = null;
+        if (! empty($in['account_id'])) {
+            $this->needDesk($desk);
+            if ($cost <= 0) {
+                throw new \RuntimeException('There is no cost to pay from the account.');
+            }
+            $account = $this->account($shopId, $in['account_id']);
+        }
+        $key = $this->text($in, 'client_key', 60) ?: null;
+        // Only when the customer has agreed to pay this on top of the price already given.
+        $onTop = ! empty($in['add_to_price']) && $charge > 0;
+
+        return $this->onOpenJob($shopId, (string) ($in['job_id'] ?? ''), function ($job) use ($uid, $shopId, $name, $cost, $charge, $account, $key, $onTop) {
+            if ($key && DB::table('service_job_extras')->where('job_id', $job->id)->where('client_key', $key)->exists()) {
+                return ['job_id' => $job->id, 'duplicate' => true];
+            }
+            $now = $this->now();
+            if ($account) {
+                $this->enoughIn($account, $cost);
+                Transaction::create([
+                    'shop_id' => $shopId, 'account_id' => $account, 'type' => 'debit', 'amount' => $cost,
+                    'description' => "Service cost: {$name} ({$job->job_no})", 'reference_type' => 'service_cost',
+                    'reference_id' => $job->id, 'date' => BdDate::today(), 'created_by' => $uid,
+                ]);
+            }
+            DB::table('service_job_extras')->insert([
+                'id' => (string) Str::uuid(), 'shop_id' => $shopId, 'job_id' => $job->id, 'name' => $name,
+                'cost' => $cost, 'charge' => $charge, 'account_id' => $account, 'client_key' => $key,
+                'added_by' => $uid, 'created_at' => $now,
+            ]);
+            $price = round((float) $job->price + ($onTop ? $charge : 0), 2);
+            DB::table('service_jobs')->where('id', $job->id)->update(['price' => $price, 'updated_at' => $now]);
+            if ($onTop) {
+                $this->event($shopId, $job->id, $uid, 'price', null, 'Was ৳'.number_format((float) $job->price, 2)."\nAdded for {$name}", $price);
+            }
+            // The history is open to everyone on the job, so it carries the name only.
+            $this->event($shopId, $job->id, $uid, 'extra_added', null, $name);
+
+            return ['job_id' => $job->id];
+        });
+    }
+
+    /** For an entry made by mistake: money taken out of an account for it goes back. */
+    public function removeExtra(?string $uid, array $in): array
+    {
+        [$shopId, $desk] = $this->enter($uid);
+        $this->needRepair($uid, $shopId);
+
+        return $this->onOpenJob($shopId, (string) ($in['job_id'] ?? ''), function ($job) use ($uid, $shopId, $desk, $in) {
+            $extra = DB::table('service_job_extras')->where('job_id', $job->id)->where('id', (string) ($in['extra_id'] ?? ''))
+                ->whereNull('removed_at')->lockForUpdate()->first();
+            if (! $extra) {
+                throw new \RuntimeException('This was already removed.');
+            }
+            if ($extra->account_id) {
+                $this->needDesk($desk);
+                Transaction::create([
+                    'shop_id' => $shopId, 'account_id' => $extra->account_id, 'type' => 'credit', 'amount' => (float) $extra->cost,
+                    'description' => "Service cost removed: {$extra->name} ({$job->job_no})", 'reference_type' => 'service_cost_return',
+                    'reference_id' => $job->id, 'date' => BdDate::today(), 'created_by' => $uid,
+                ]);
+            }
+            DB::table('service_job_extras')->where('id', $extra->id)->update(['removed_at' => $this->now(), 'removed_by' => $uid]);
+            $this->event($shopId, $job->id, $uid, 'extra_removed', null, $extra->name);
+
+            return ['job_id' => $job->id];
+        });
+    }
+
+    /** Services used before, with the last cost and charge, to pick instead of typing. */
+    public function extraNames(?string $uid): array
+    {
+        [$shopId, $desk, $manage] = $this->enter($uid);
+        $this->needRepair($uid, $shopId);
+
+        return DB::table('service_job_extras')->where('shop_id', $shopId)->whereNull('removed_at')
+            ->orderByDesc('created_at')->limit(300)->get(['name', 'cost', 'charge'])
+            ->unique(fn ($r) => mb_strtolower($r->name))->take(30)
+            ->map(fn ($r) => ['name' => $r->name] + ($desk || $manage ? ['cost' => (float) $r->cost, 'charge' => (float) $r->charge] : []))
+            ->values()->all();
+    }
+
+    /** Parts from stock plus outside services, per job. */
+    private function extraCosts(array $jobIds): array
+    {
+        return DB::table('service_job_extras')->whereIn('job_id', $jobIds)->whereNull('removed_at')
+            ->groupBy('job_id')->selectRaw('job_id, sum(cost) as cost')->pluck('cost', 'job_id')->all();
+    }
+
+    /* ------------------------------------------------------------ existing customers */
+
+    /** The same customer list the counter sells to, so a repair joins that person's record. */
+    public function searchCustomers(?string $uid, string $search): array
+    {
+        [$shopId, $desk] = $this->enter($uid);
+        $this->needDesk($desk);
+        $query = DB::table('customers')->where('shop_id', $shopId)->whereNull('archived_at')
+            ->where(fn ($w) => $w->whereNull('customer_type')->orWhereNotIn('customer_type', ['walkin', 'walk_in']));
+        foreach (array_slice(preg_split('/\s+/u', trim($search), -1, PREG_SPLIT_NO_EMPTY), 0, 6) as $word) {
+            $like = '%'.addcslashes($word, '%_\\').'%';
+            $query->where(fn ($w) => $w->where('name', 'like', $like)->orWhere('phone', 'like', $like)->orWhere('address', 'like', $like));
+        }
+
+        return $query->orderByDesc('updated_at')->orderBy('name')->limit(30)->get(['id', 'name', 'phone', 'address'])
+            ->map(fn ($c) => (array) $c)->all();
     }
 
     private function partName(string $name, ?object $variant): string
@@ -780,7 +921,7 @@ class ServiceJobService
             }
             $repaired = $job->status === 'ready';
             $parts = DB::table('service_job_parts')->where('job_id', $job->id)->whereNull('removed_at')->lockForUpdate()->get();
-            $cost = round((float) $parts->sum('unit_cost'), 2);
+            $cost = round((float) $parts->sum('unit_cost') + (float) ($this->extraCosts([$job->id])[$job->id] ?? 0), 2);
 
             $mine = Transaction::withoutShopScope()->where('shop_id', $shopId)->where('reference_id', $job->id)
                 ->whereIn('reference_type', ['service_advance', 'service_advance_refund'])->where('status', 'active')
@@ -794,7 +935,7 @@ class ServiceJobService
                 throw new \RuntimeException('Only ৳'.number_format($rest, 2).' is left to pay.');
             }
             $excess = round(max(0, $held - $price), 2);
-            $makeSale = $price > 0 || $parts->isNotEmpty();
+            $makeSale = $price > 0 || $parts->isNotEmpty() || $cost > 0;
             $account = ($paidNow > 0 || $excess > 0) ? $this->account($shopId, $in['account_id'] ?? null) : null;
 
             $saleId = null;
@@ -897,6 +1038,10 @@ class ServiceJobService
         }
 
         return $this->onOpenJob($shopId, (string) ($in['job_id'] ?? ''), function ($job) use ($uid, $shopId, $in, $note) {
+            // A cancelled job makes no invoice, so money already spent on it would vanish from the profit.
+            if (($this->extraCosts([$job->id])[$job->id] ?? 0) > 0) {
+                throw new \RuntimeException('This job has extra service costs. Remove them if nothing was spent; otherwise mark it Not repaired and hand it over, so the cost is counted.');
+            }
             foreach (DB::table('service_job_parts')->where('job_id', $job->id)->whereNull('removed_at')->lockForUpdate()->get() as $part) {
                 $this->releasePart($uid, $shopId, $job, $part);
             }
@@ -1076,21 +1221,23 @@ class ServiceJobService
 
         $costs = DB::table('service_job_parts')->whereIn('job_id', $jobs->pluck('id'))->whereNull('removed_at')
             ->groupBy('job_id')->selectRaw('job_id, sum(unit_cost) as cost')->pluck('cost', 'job_id');
+        $outside = $this->extraCosts($jobs->pluck('id')->all());
         $refunds = DB::table('returns')->whereIn('sale_id', $jobs->pluck('sale_id')->filter())
             ->where(fn ($w) => $w->whereNull('is_deleted')->orWhere('is_deleted', false))
             ->whereNotIn('status', ['voided', 'cancelled'])
             ->groupBy('sale_id')->selectRaw('sale_id, sum(total_return_value) as value')->pluck('value', 'sale_id');
 
-        $rows = $jobs->map(function ($j) use ($costs, $refunds) {
+        $rows = $jobs->map(function ($j) use ($costs, $outside, $refunds) {
             $income = $j->sale_id && $j->sale_status !== 'cancelled'
                 ? max(0, (float) $j->sale_total - (float) ($refunds[$j->sale_id] ?? 0)) : 0.0;
             $cost = (float) ($costs[$j->id] ?? 0);
+            $extra = (float) ($outside[$j->id] ?? 0);
 
             // A cancelled invoice earns nothing, so no commission either.
             $commission = $j->sale_status === 'cancelled' ? 0.0 : (float) $j->commission;
 
-            return $this->present($j, []) + ['income' => round($income, 2), 'parts_cost' => round($cost, 2),
-                'profit' => round($income - $cost, 2), 'commission' => round($commission, 2)];
+            return $this->present($j, []) + ['income' => round($income, 2), 'parts_cost' => round($cost, 2), 'extra_cost' => round($extra, 2),
+                'profit' => round($income - $cost - $extra, 2), 'commission' => round($commission, 2)];
         });
 
         $total = fn ($set) => [
@@ -1100,6 +1247,7 @@ class ServiceJobService
             'cancelled' => $set->where('status', 'cancelled')->count(),
             'income' => round($set->sum('income'), 2),
             'parts_cost' => round($set->sum('parts_cost'), 2),
+            'extra_cost' => round($set->sum('extra_cost'), 2),
             'profit' => round($set->sum('profit'), 2),
             'commission' => round($set->sum('commission'), 2),
             'due' => round($set->sum('due'), 2),
@@ -1144,6 +1292,35 @@ class ServiceJobService
             'note' => $note, 'amount' => $amount, 'client_key' => $key, 'user_id' => $uid, 'created_at' => $this->now(),
             'seq' => (int) DB::table('service_job_events')->where('job_id', $jobId)->max('seq') + 1,
         ]);
+    }
+
+    /**
+     * The customer picked from the list, as long as the number still fits them.
+     * A record without a proper mobile number gets this one.
+     */
+    private function chosenCustomer(string $shopId, mixed $id, string $phone, string $address): ?string
+    {
+        $found = $id ? Customer::withoutShopScope()->where('shop_id', $shopId)->whereKey((string) $id)
+            ->whereNotIn('customer_type', ['walkin', 'walk_in'])->whereNull('archived_at')->first() : null;
+        if (! $found) {
+            return null;
+        }
+        $known = substr((string) preg_replace('/\D/', '', (string) $found->phone), -10);
+        if (strlen($known) === 10 && $known !== substr($phone, -10)) {
+            return null;
+        }
+        $fill = [];
+        if (strlen($known) < 10) {
+            $fill['phone'] = $phone;
+        }
+        if ($address !== '' && ! $found->address) {
+            $fill['address'] = $address;
+        }
+        if ($fill) {
+            $found->update($fill);
+        }
+
+        return $found->id;
     }
 
     /** The shop's customer with this phone number, added if there is none. */
