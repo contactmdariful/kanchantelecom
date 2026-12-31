@@ -1,0 +1,30 @@
+name: Ops - error summary (no messages, no data)
+
+# Prints only time, error class, SQLSTATE and file:line from recent log
+# entries. This repo is public, so messages and values are never printed.
+on:
+  workflow_dispatch: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Summarise recent errors
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          script_stop: false
+          script: |
+            LOG="$HOME/dokan-laravel/current/storage/logs/laravel.log"
+            echo "server time: $(date '+%F %T %z')"
+            grep -E '^\[[0-9-]{10} [0-9:]{8}\] [a-z]+\.(ERROR|CRITICAL|EMERGENCY|ALERT)' "$LOG" | tail -n 25 | while IFS= read -r line; do
+              t=$(printf '%s' "$line" | grep -oE '^\[[0-9-]{10} [0-9:]{8}\]')
+              c=$(printf '%s' "$line" | grep -oE '\[object\] \([A-Za-z0-9_\\]+' | head -1 | sed 's/.*(//')
+              s=$(printf '%s' "$line" | grep -oE 'SQLSTATE\[[A-Z0-9]+\]' | head -1)
+              f=$(printf '%s' "$line" | grep -oE ' at /[A-Za-z0-9_./-]+\.php:[0-9]+' | head -1 | sed 's#.*/releases/[0-9]*/##')
+              echo "$t $c $s $f"
+            done
