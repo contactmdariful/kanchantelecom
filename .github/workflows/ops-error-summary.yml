@@ -28,3 +28,17 @@ jobs:
               f=$(printf '%s' "$line" | grep -oE ' at /[A-Za-z0-9_./-]+\.php:[0-9]+' | head -1 | sed 's#.*/releases/[0-9]*/##')
               echo "$t $c $s $f"
             done
+            echo "== login requests (time, status, bytes) =="
+            for f in "$HOME"/access-logs/*dokan* "$HOME"/logs/*dokan*; do
+              [ -f "$f" ] || continue
+              case "$f" in *.gz) continue;; esac
+              grep -E 'POST /api/functions/sign-in-with-identifier|GET /api/auth/' "$f" | tail -n 20 | awk '{print $4, $6, $7, $9, $10}' | sed 's/?[^ ]*//'
+            done
+            echo "== log files =="
+            ls -l --time-style=+%F_%T "$HOME/dokan-laravel/current/storage/logs/" | awk '{print $5, $6, $7}'
+            for f in "$HOME/dokan-laravel/current/public/error_log" "$HOME/public_html/error_log"; do
+              [ -f "$f" ] && { echo "== php error_log (time and location only) =="; tail -n 40 "$f" | grep -oE '^\[[^]]+\]|PHP [A-Za-z ]+error|on line [0-9]+|[A-Za-z0-9_]+\.php' | paste -sd' ' - | tail -c 1500; }
+            done
+            echo "== disk =="
+            df -h "$HOME" | tail -1 | awk '{print $2, $3, $4, $5}'
+            quota -s 2>/dev/null | tail -n +3 | awk '{print $2, $3, $4}'
