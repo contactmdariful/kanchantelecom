@@ -33,7 +33,7 @@
 # never re-request them to discover the new version exists. Hashed asset
 # files are safe to cache aggressively (a new build gets new filenames).
 <IfModule mod_headers.c>
-    <FilesMatch "^(index\.html|sw\.js|workbox-.*\.js|manifest\.json)$">
+    <FilesMatch "^(index\.html|sw\.js|workbox-.*\.js|manifest\.json|version\.json|app-versions\.json)$">
         Header always set Cache-Control "no-cache, no-store, must-revalidate"
         Header always set Pragma "no-cache"
         Header always set Expires "0"
@@ -50,7 +50,7 @@
 # tells LiteSpeed never to serve (or populate) its page cache for these
 # paths, so they always come from the files actually on disk.
 <IfModule LiteSpeed>
-    <FilesMatch "^(index\.html|sw\.js|workbox-.*\.js|manifest\.json)$">
+    <FilesMatch "^(index\.html|sw\.js|workbox-.*\.js|manifest\.json|version\.json|app-versions\.json)$">
         CacheLookup off
     </FilesMatch>
 </IfModule>
